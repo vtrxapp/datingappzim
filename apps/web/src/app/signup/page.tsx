@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Icon } from '@/components/Icon';
 import { api, ApiError } from '@/lib/api-client';
 
 const E164_REGEX = /^\+[1-9]\d{7,14}$/;
@@ -34,9 +35,9 @@ export default function SignupPage() {
 
   return (
     <main className="flex flex-1 flex-col">
-      <div className="flex items-center gap-[10px] border-b border-hairline px-[14px] py-[10px]">
-        <a href="/" aria-label="Back" className="rounded-[10px] p-[6px] text-[20px] leading-none text-brand-500">
-          ←
+      <div className="flex items-center gap-[10px] px-[14px] py-[10px]">
+        <a href="/" aria-label="Back" className="rounded-[10px] p-[6px] text-brand-500">
+          <Icon name="chevronLeft" size={20} />
         </a>
       </div>
       <div className="flex flex-1 flex-col justify-center gap-4 px-5 pb-[28px] pt-[18px]">
