@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/types/authenticated-request';
@@ -31,6 +32,7 @@ export class MatchingController {
   }
 
   @Post(':matchId/interest')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   expressInterest(
     @CurrentUser() user: RequestUser,
     @Param('matchId') matchId: string,

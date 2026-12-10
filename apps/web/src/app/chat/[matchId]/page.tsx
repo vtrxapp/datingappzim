@@ -63,14 +63,16 @@ function ChatThreadContent() {
   async function sendText() {
     if (!draft.trim()) return;
     const text = draft.trim();
-    const replyToId = replyTarget?.id;
+    const sentReplyTarget = replyTarget;
     setDraft('');
     setReplyTarget(null);
     try {
-      await api.post(`/chat/${matchId}/messages`, { content: text, replyToId });
+      await api.post(`/chat/${matchId}/messages`, { content: text, replyToId: sentReplyTarget?.id });
       load();
-    } catch {
-      setError('Could not send that message.');
+    } catch (err) {
+      setDraft(text);
+      setReplyTarget(sentReplyTarget);
+      setError(err instanceof ApiError && err.status === 429 ? "You're sending messages too fast. Wait a moment and try again." : 'Could not send that message.');
     }
   }
 
