@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { City, Gender, RelationshipIntent, VerificationStatus } from 'shared';
+import { City, Gender, ProfileRelationshipDto, RelationshipIntent, VerificationStatus } from 'shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { canonicalPair } from '../common/pair.util';
 import { toProfileSummaryDto } from './profile-summary.util';
 
 export interface CreateProfileInput {
@@ -119,7 +120,7 @@ export class ProfilesService {
     }
   }
 
-  async getProfileSummaryForViewer(targetUserId: string) {
+  async getProfileSummaryForViewer(viewerId: string, targetUserId: string) {
     const profile = await this.prisma.profile.findUnique({
       where: { userId: targetUserId },
       include: { photos: true },
@@ -128,7 +129,25 @@ export class ProfilesService {
       throw new NotFoundException('Profile not found');
     }
     const responses = await this.prisma.questionnaireResponse.findMany({ where: { userId: targetUserId } });
-    return toProfileSummaryDto(targetUserId, profile, responses);
+    const relationship = await this.getRelationship(viewerId, targetUserId);
+    return { ...toProfileSummaryDto(targetUserId, profile, responses), relationship };
+  }
+
+  /** The viewer's Match with this profile, if any, so the profile page can show
+   * Pass/Interested before they've responded and Report/Block once they have. */
+  private async getRelationship(viewerId: string, targetUserId: string): Promise<ProfileRelationshipDto | null> {
+    if (viewerId === targetUserId) return null;
+
+    const [userOneId, userTwoId] = canonicalPair(viewerId, targetUserId);
+    const match = await this.prisma.match.findUnique({ where: { userOneId_userTwoId: { userOneId, userTwoId } } });
+    if (!match) return null;
+
+    const isViewerOne = match.userOneId === viewerId;
+    return {
+      matchId: match.id,
+      myStatus: isViewerOne ? match.userOneStatus : match.userTwoStatus,
+      isMutual: !!match.mutualAt,
+    };
   }
 
   private async assertOwnsProfile(userId: string) {

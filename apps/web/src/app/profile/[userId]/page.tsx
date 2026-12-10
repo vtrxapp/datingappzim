@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ProfileSummaryDto, ReportReason } from 'shared';
+import { MatchCandidateDto, ProfileReadinessDto, ProfileSummaryDto, ReportReason } from 'shared';
 import { AuthGate } from '@/components/AuthGate';
 import { Icon } from '@/components/Icon';
 import { PhotoCarousel } from '@/components/PhotoCarousel';
@@ -34,17 +34,22 @@ function ProfileContent() {
   const { me } = useAuth();
   const isSelf = me?.userId === userId;
   const [profile, setProfile] = useState<ProfileSummaryDto | null>(null);
+  const [readiness, setReadiness] = useState<ProfileReadinessDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showReport, setShowReport] = useState(false);
   const [reportReason, setReportReason] = useState<ReportReason>('OTHER');
   const [reportDetails, setReportDetails] = useState('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [responding, setResponding] = useState(false);
+  const currentMatchId = useRef<string | null>(null);
+  currentMatchId.current = profile?.relationship?.matchId ?? null;
 
   useEffect(() => {
     api
       .get<ProfileSummaryDto>(`/profiles/${userId}`)
       .then(setProfile)
       .catch((err) => setError(err instanceof ApiError ? err.message : 'Could not load this profile.'));
+    api.get<ProfileReadinessDto>('/profiles/me/readiness').then(setReadiness);
   }, [userId]);
 
   async function submitReport() {
@@ -54,6 +59,28 @@ function ProfileContent() {
       setStatusMessage('Thanks, our team will review this.');
     } catch {
       setStatusMessage('Could not submit your report. Please try again.');
+    }
+  }
+
+  async function respond(interested: boolean) {
+    if (!profile?.relationship) return;
+    const matchId = profile.relationship.matchId;
+    setResponding(true);
+    try {
+      const updated = await api.post<MatchCandidateDto>(`/matching/${matchId}/interest`, {
+        interested,
+      });
+      if (currentMatchId.current !== matchId) return;
+      setProfile((prev) =>
+        prev
+          ? { ...prev, relationship: { matchId: updated.matchId, myStatus: updated.myStatus, isMutual: updated.isMutual } }
+          : prev,
+      );
+      setStatusMessage(updated.isMutual ? "It's a match! Say hello in Chat." : interested ? "You're interested, waiting on them" : 'You passed');
+    } catch (err) {
+      setStatusMessage(err instanceof ApiError ? err.message : 'Could not save your response. Please try again.');
+    } finally {
+      setResponding(false);
     }
   }
 
@@ -126,6 +153,30 @@ function ProfileContent() {
           >
             Edit profile
           </Link>
+        ) : profile.relationship?.myStatus === 'PENDING' && readiness && !readiness.ready ? (
+          <Link
+            href="/settings"
+            className="flex items-center justify-center gap-1 rounded-lg border border-brand-200 bg-brand-50 py-2 text-center text-sm font-semibold text-brand-700"
+          >
+            Complete your profile to respond <Icon name="chevronRight" size={13} />
+          </Link>
+        ) : profile.relationship?.myStatus === 'PENDING' ? (
+          <div className="flex gap-3 pt-4">
+            <button
+              onClick={() => respond(false)}
+              disabled={responding}
+              className="flex-1 rounded-lg border border-gray-300 py-2 text-sm font-semibold text-gray-600 disabled:opacity-50"
+            >
+              Pass
+            </button>
+            <button
+              onClick={() => respond(true)}
+              disabled={responding}
+              className="flex-1 rounded-lg bg-brand-500 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              Interested
+            </button>
+          </div>
         ) : (
           <div className="flex gap-3 pt-4">
             <button onClick={() => setShowReport(true)} className="flex-1 rounded-lg border border-gray-300 py-2 text-sm text-gray-600">
