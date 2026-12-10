@@ -14,12 +14,23 @@ export interface LogoProps {
   variant?: LogoVariant;
   /** Which surface the logo sits on. Picks the light- or dark-tinted mark. */
   theme?: LogoTheme;
-  /** Icon edge length in px; wordmark size and gaps scale off this. */
+  /** Icon edge length in px; wordmark size and gap scale off this unless overridden. */
   size?: number;
+  /** Override the wordmark font size instead of deriving it from `size`. */
+  wordmarkSize?: number;
+  /** Override the icon-to-wordmark gap instead of deriving it from `size`. */
+  gap?: number;
   className?: string;
 }
 
-export function Logo({ variant = 'lockup', theme = 'light', size = 40, className = '' }: LogoProps) {
+export function Logo({
+  variant = 'lockup',
+  theme = 'light',
+  size = 40,
+  wordmarkSize,
+  gap,
+  className = '',
+}: LogoProps) {
   const clipId = useId();
   const { teal, coral, gold, text } = PALETTE[theme];
   const hasWordmark = variant !== 'icon';
@@ -52,7 +63,7 @@ export function Logo({ variant = 'lockup', theme = 'light', size = 40, className
         fontFamily: 'var(--font-fraunces), Georgia, serif',
         fontWeight: 600,
         color: text,
-        fontSize: size * 0.68,
+        fontSize: wordmarkSize ?? size * 0.68,
         lineHeight: 1,
       }}
     >
@@ -63,7 +74,7 @@ export function Logo({ variant = 'lockup', theme = 'light', size = 40, className
   return (
     <span
       className={`inline-flex ${variant === 'stacked' ? 'flex-col items-center' : 'items-center'} ${className}`}
-      style={{ gap: size * (variant === 'stacked' ? 0.16 : 0.26) }}
+      style={{ gap: gap ?? size * (variant === 'stacked' ? 0.16 : 0.26) }}
     >
       {icon}
       {wordmark}

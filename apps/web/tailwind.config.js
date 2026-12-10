@@ -16,6 +16,14 @@ module.exports = {
           600: '#a63f21',
           700: '#7f2f18',
         },
+        ink: {
+          DEFAULT: '#2a1b14',
+          muted: '#8a7466',
+          faint: '#b7a296',
+        },
+        hairline: '#f0ddd2',
+        danger: '#b3261e',
+        cream: '#fff9f6',
       },
       maxWidth: {
         app: '480px',

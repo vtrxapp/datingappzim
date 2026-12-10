@@ -33,17 +33,19 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="flex flex-1 flex-col gap-6 p-6">
-      <a href="/" aria-label="Back" className="-ml-2 w-fit p-2 text-xl text-brand-600">
-        ←
-      </a>
-      <div className="flex flex-1 flex-col justify-center gap-6">
-        <div className="space-y-1">
-          <h1 className="text-xl font-bold text-brand-700">What's your number?</h1>
-          <p className="text-sm text-gray-500">We'll text you a one-time code. No passwords, no email needed.</p>
+    <main className="flex flex-1 flex-col">
+      <div className="flex items-center gap-[10px] border-b border-hairline px-[14px] py-[10px]">
+        <a href="/" aria-label="Back" className="rounded-[10px] p-[6px] text-[20px] leading-none text-brand-500">
+          ←
+        </a>
+      </div>
+      <div className="flex flex-1 flex-col justify-center gap-4 px-5 pb-[28px] pt-[18px]">
+        <div>
+          <h1 className="text-[21px]">What's your number?</h1>
+          <p className="mt-[6px] text-[14px] text-ink-muted">We'll text you a one-time code. No passwords, no email.</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <input
             type="tel"
             inputMode="tel"
@@ -51,13 +53,13 @@ export default function SignupPage() {
             value={phone}
             onChange={(e) => setPhone(e.target.value.trim())}
             placeholder="+263771234567"
-            className="w-full rounded-lg border border-gray-300 px-4 py-3 text-lg tracking-wide focus:border-brand-400 focus:outline-none"
+            className="w-full rounded-[12px] border border-hairline px-[14px] py-[12px] text-[17px] tracking-[0.02em] text-ink focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
           />
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p className="text-[13px] text-danger">{error}</p>}
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-xl bg-brand-500 py-3 font-semibold text-white active:bg-brand-600 disabled:opacity-50"
+            className="w-full rounded-[14px] bg-brand-500 px-[18px] py-[13px] text-[15px] font-bold text-cream transition-transform active:scale-[0.98] disabled:opacity-50"
           >
             {submitting ? 'Sending…' : 'Send code'}
           </button>

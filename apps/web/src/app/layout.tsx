@@ -34,7 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${fraunces.variable} ${karla.variable}`}>
       <body className="min-h-screen bg-brand-50">
         <AuthProvider>
-          <div className="mx-auto flex min-h-screen max-w-app flex-col bg-white shadow-sm">{children}</div>
+          <div className="mx-auto flex min-h-screen max-w-app flex-col">{children}</div>
         </AuthProvider>
       </body>
     </html>
