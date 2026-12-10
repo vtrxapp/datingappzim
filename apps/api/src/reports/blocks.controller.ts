@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Post, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { IsUUID } from 'class-validator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -21,6 +22,7 @@ export class BlocksController {
   }
 
   @Post()
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
   block(@CurrentUser() user: RequestUser, @Body() dto: BlockUserDto) {
     return this.blocksService.block(user.id, dto.userId);
   }

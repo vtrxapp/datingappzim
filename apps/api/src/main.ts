@@ -7,6 +7,11 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { cors: false });
 
+  // Render/Railway (and most PaaS targets) sit behind a reverse proxy; without this,
+  // every request's req.ip resolves to the proxy's address, collapsing rate limiting
+  // (and anything else IP-based) onto one shared bucket for all users.
+  app.getHttpAdapter().getInstance().set('trust proxy', 1);
+
   app.use(cookieParser());
   app.enableCors({
     origin: process.env.CORS_ORIGIN?.split(',') ?? 'http://localhost:3000',

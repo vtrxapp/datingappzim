@@ -10,6 +10,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/types/authenticated-request';
@@ -34,11 +35,13 @@ export class ChatController {
   }
 
   @Post(':matchId/messages')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   sendText(@CurrentUser() user: RequestUser, @Param('matchId') matchId: string, @Body() dto: SendMessageDto) {
     return this.chatService.sendTextMessage(user.id, matchId, dto.content, dto.replyToId);
   }
 
   @Post(':matchId/messages/image')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
   sendImage(
     @CurrentUser() user: RequestUser,
