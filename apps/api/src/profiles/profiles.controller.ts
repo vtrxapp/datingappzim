@@ -37,8 +37,8 @@ export class ProfilesController {
   }
 
   @Get(':userId')
-  getProfile(@Param('userId') userId: string) {
-    return this.profilesService.getProfileSummaryForViewer(userId);
+  getProfile(@CurrentUser() viewer: RequestUser, @Param('userId') userId: string) {
+    return this.profilesService.getProfileSummaryForViewer(viewer.id, userId);
   }
 
   @Post('me/bio')
