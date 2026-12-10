@@ -2,11 +2,12 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import configuration from './config/configuration';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { CommonModule } from './common/common.module';
+import { UserOrIpThrottlerGuard } from './common/guards/user-or-ip-throttler.guard';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
@@ -24,8 +25,9 @@ import { StorageModule } from './storage/storage.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true, load: [configuration] }),
     ScheduleModule.forRoot(),
-    // Global per-IP baseline; individual write endpoints (reports, blocks, messaging,
-    // profile writes, match actions) tighten this further with their own @Throttle.
+    // Global baseline, tracked per signed-in user where possible and per-IP otherwise
+    // (see UserOrIpThrottlerGuard); individual write endpoints (reports, blocks,
+    // messaging, profile writes, match actions) tighten this further with @Throttle.
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
     PrismaModule,
     RedisModule,
@@ -43,6 +45,6 @@ import { StorageModule } from './storage/storage.module';
     SubscriptionsModule,
   ],
   controllers: [AppController],
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [{ provide: APP_GUARD, useClass: UserOrIpThrottlerGuard }],
 })
 export class AppModule {}
