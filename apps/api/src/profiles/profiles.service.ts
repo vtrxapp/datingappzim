@@ -77,7 +77,7 @@ export class ProfilesService {
     await this.prisma.profilePhoto.delete({ where: { id: photoId } });
   }
 
-  async submitVerificationDocument(userId: string, fileBuffer: Buffer, contentType: string) {
+  async submitVerificationDocument(userId: string, fileBuffer: Buffer, _contentType: string) {
     const profile = await this.assertOwnsProfile(userId);
     if (profile.verificationStatus === VerificationStatus.PENDING || profile.verificationStatus === VerificationStatus.VERIFIED) {
       throw new BadRequestException('Verification is already pending or approved');
