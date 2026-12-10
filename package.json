@@ -15,6 +15,7 @@
     "build:api": "npm run build --workspace apps/api",
     "build:web": "npm run build --workspace apps/web",
     "typecheck": "npm run typecheck --workspace apps/api && npm run typecheck --workspace apps/web",
+    "lint": "npm run lint --workspace apps/api && npm run lint --workspace apps/web",
     "test:api": "npm run test --workspace apps/api",
     "db:migrate": "npm run db:migrate --workspace apps/api",
     "db:generate": "npm run db:generate --workspace apps/api",
