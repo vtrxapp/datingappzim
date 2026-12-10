@@ -32,9 +32,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${fraunces.variable} ${karla.variable}`}>
-      <body className="min-h-screen bg-brand-50">
+      <body className="h-full bg-brand-50">
         <AuthProvider>
-          <div className="mx-auto flex min-h-screen max-w-app flex-col">{children}</div>
+          <div className="mx-auto flex h-full max-w-app flex-col overflow-y-auto overscroll-none">{children}</div>
         </AuthProvider>
       </body>
     </html>
