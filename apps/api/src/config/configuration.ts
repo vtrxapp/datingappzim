@@ -39,13 +39,7 @@ export interface AppConfig {
     };
   };
   payment: {
-    provider: 'mock' | 'paynow';
-    paynow: {
-      integrationId: string;
-      integrationKey: string;
-      returnUrl: string;
-      resultUrl: string;
-    };
+    provider: 'mock';
   };
   adminBootstrapPhone: string | null;
 }
@@ -92,13 +86,7 @@ export default (): AppConfig => ({
     },
   },
   payment: {
-    provider: (process.env.PAYMENT_PROVIDER as 'mock' | 'paynow') ?? 'mock',
-    paynow: {
-      integrationId: process.env.PAYNOW_INTEGRATION_ID ?? '',
-      integrationKey: process.env.PAYNOW_INTEGRATION_KEY ?? '',
-      returnUrl: process.env.PAYNOW_RETURN_URL ?? '',
-      resultUrl: process.env.PAYNOW_RESULT_URL ?? '',
-    },
+    provider: 'mock',
   },
   adminBootstrapPhone: process.env.ADMIN_BOOTSTRAP_PHONE || null,
 });

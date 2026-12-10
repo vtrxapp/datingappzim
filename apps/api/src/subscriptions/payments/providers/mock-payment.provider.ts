@@ -14,9 +14,10 @@ const AUTO_SETTLE_DELAY_MS = 5000;
 const MOCK_POLL_PREFIX = 'mockpayment:';
 
 /**
- * Local-dev stand-in for Paynow. "Approves" the payment a few seconds after
- * initiation (like a person confirming an EcoCash PIN prompt) so the
- * frontend's real polling UX can be exercised without any provider account.
+ * Local-dev stand-in for a real payment provider. "Approves" the payment a
+ * few seconds after initiation (like a person confirming an EcoCash PIN
+ * prompt) so the frontend's real polling UX can be exercised without any
+ * provider account.
  */
 @Injectable()
 export class MockPaymentProvider implements PaymentProvider {

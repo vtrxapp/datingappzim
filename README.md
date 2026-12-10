@@ -35,9 +35,9 @@ over 3G.
    internal admin queue
 8. A single Premium tier: more daily introductions, seeing everyone who's
    interested in you (Free sees your 5 most recent) and attaching a short
-   note to an Interested so they see it before they respond. Paid via
-   EcoCash through Paynow, behind a provider-agnostic payment interface with
-   a mock provider for local dev
+   note to an Interested so they see it before they respond. Paid, behind a
+   provider-agnostic payment interface with a mock provider for local dev;
+   no real payment provider is wired in yet
 
 **Scope decision made during this build:** matching is heterosexual-only for
 the MVP (a man seeking a woman / a woman seeking a man). This was decided
@@ -84,8 +84,8 @@ release cadences.
   token registry, mock-payment polling state)
 - **Media storage:** Cloudflare R2 (S3-compatible) in production; a
   filesystem-backed mock in local dev. See `apps/api/src/storage`
-- **Payments:** EcoCash via Paynow's Express Checkout, behind a
-  `PaymentProvider` interface with a mock implementation for local dev. See
+- **Payments:** No real provider wired in yet, behind a `PaymentProvider`
+  interface with a mock implementation for local dev. See
   `apps/api/src/subscriptions/payments`
 - **Auth:** Phone number + OTP only. JWT access (15 min) + refresh (30 day,
   rotated, Redis-revocable) tokens in httpOnly cookies
@@ -194,19 +194,13 @@ configured. This is what makes "profile view loads under 1MB" true
 regardless of what a user uploads.
 
 **Payments.** `PaymentProvider` is a two-method interface
-(`initiate` / `checkStatus`) so OneMoney/PesePay/cards can be added later
-without touching `SubscriptionsService`. **Important caveat:**
-`developers.paynow.co.zw` was not reachable from the sandboxed environment
-this was built in (network egress to that domain was blocked), so
-`PaynowPaymentProvider`'s field names and hash algorithm are implemented
-from Paynow's long-documented, widely-mirrored integration pattern (the one
-their own SDKs follow) rather than a live re-check of current docs. Verify
-against the real docs and a sandbox integration ID/key before taking a real
-payment. The header comment on that file flags this too. The
-`resulturl` webhook handler also does not yet verify Paynow's response
-signature (see the comment in `SubscriptionsService.handleWebhook`); the
-poll-based `checkPaymentStatus` path (which the frontend actually uses) is
-the one to trust today.
+(`initiate` / `checkStatus`) so a real provider can be added later without
+touching `SubscriptionsService`. No real implementation exists yet — only
+`MockPaymentProvider` for local dev, which auto-settles a few seconds after
+initiation. A previous Paynow-based implementation was removed; the next
+real provider (e.g. Velocity) should be built against its own live docs and
+a real sandbox account, including verifying any inbound webhook's signature
+before trusting it, rather than reusing anything Paynow-specific.
 
 **Gender/matching scope.** Modeled as `Gender { MALE, FEMALE }` and a single
 `seekingGender` value (not an array) on `Profile`, matching only man↔woman.
@@ -244,8 +238,9 @@ previous placeholder set did.
 
 ## What's genuinely not production-ready yet
 
-- Paynow hash/webhook verification needs to be checked against live docs
-  and a real sandbox account (see above).
+- No real payment provider is wired in yet (mock only); the next one needs
+  a real implementation built against its own live docs, including
+  verifying any inbound webhook's signature (see above).
 - SMS/WhatsApp delivery is mocked to the API console
   (`apps/api/src/notifications`). Swap in a real gateway behind the same
   `MessagingProvider` interface.

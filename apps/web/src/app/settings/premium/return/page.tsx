@@ -3,11 +3,9 @@
 import Link from 'next/link';
 
 /**
- * Paynow's browser return URL after a web-redirect payment flow. The MVP's
- * EcoCash Express Checkout flow doesn't redirect the browser at all (the
- * user approves on their phone while /settings/premium polls for status),
- * so this page mainly exists so PAYNOW_RETURN_URL always points somewhere
- * sensible if Paynow ever falls back to a redirect.
+ * Browser return URL for a payment provider that uses a web-redirect flow.
+ * No provider is wired in yet; this page exists so a redirect-based
+ * checkout has somewhere sensible to land once one is.
  */
 export default function PremiumReturnPage() {
   return (

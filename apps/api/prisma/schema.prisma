@@ -92,7 +92,6 @@ enum SubscriptionStatus {
 
 enum PaymentProviderId {
   MOCK
-  PAYNOW
 }
 
 enum PaymentTransactionStatus {

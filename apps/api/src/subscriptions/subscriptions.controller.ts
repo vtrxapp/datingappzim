@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/types/authenticated-request';
@@ -24,13 +24,5 @@ export class SubscriptionsController {
   @UseGuards(JwtAuthGuard)
   checkPaymentStatus(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.subscriptionsService.checkPaymentStatus(user.id, id);
-  }
-
-  /** Paynow's server-to-server callback, not user-authenticated, Paynow posts here directly. */
-  @Post('payments/webhook')
-  @HttpCode(200)
-  async handleWebhook(@Body() payload: Record<string, string>) {
-    await this.subscriptionsService.handleWebhook(payload);
-    return { ok: true };
   }
 }

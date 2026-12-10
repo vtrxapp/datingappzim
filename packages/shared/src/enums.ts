@@ -106,7 +106,6 @@ export type SubscriptionStatus = (typeof SubscriptionStatus)[keyof typeof Subscr
 
 export const PaymentProviderId = {
   MOCK: 'MOCK',
-  PAYNOW: 'PAYNOW',
 } as const;
 export type PaymentProviderId = (typeof PaymentProviderId)[keyof typeof PaymentProviderId];
 

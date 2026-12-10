@@ -24,9 +24,9 @@ export interface PaymentStatusResult {
 }
 
 /**
- * Provider-agnostic payment gateway abstraction. EcoCash via Paynow is the
- * MVP's only real implementation; OneMoney/PesePay/cards can all be added as
- * additional PaymentProvider implementations without touching
+ * Provider-agnostic payment gateway abstraction. No real payment provider is
+ * wired in yet (mock-only); a real one (e.g. Velocity) can be added as an
+ * additional PaymentProvider implementation without touching
  * SubscriptionsService.
  */
 export interface PaymentProvider {

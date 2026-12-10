@@ -1,5 +1,4 @@
-import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { PLAN_CONFIG, PaymentProviderId, PaymentTransactionStatus, SubscriptionPlanId, SubscriptionStatus } from 'shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { startOfTodayUtc } from '../common/date.util';
@@ -7,11 +6,8 @@ import { PAYMENT_PROVIDER, PaymentProvider } from './payments/payment-provider.i
 
 @Injectable()
 export class SubscriptionsService {
-  private readonly logger = new Logger(SubscriptionsService.name);
-
   constructor(
     private readonly prisma: PrismaService,
-    private readonly configService: ConfigService,
     @Inject(PAYMENT_PROVIDER) private readonly paymentProvider: PaymentProvider,
   ) {}
 
@@ -51,12 +47,10 @@ export class SubscriptionsService {
     const subscription = await this.prisma.subscription.create({
       data: { userId, plan: SubscriptionPlanId.PREMIUM, status: SubscriptionStatus.PENDING_PAYMENT },
     });
-    const providerId =
-      this.configService.get<string>('payment.provider') === 'paynow' ? PaymentProviderId.PAYNOW : PaymentProviderId.MOCK;
     const transaction = await this.prisma.paymentTransaction.create({
       data: {
         subscriptionId: subscription.id,
-        provider: providerId,
+        provider: PaymentProviderId.MOCK,
         amountUsd: planConfig.priceUsd,
         status: PaymentTransactionStatus.CREATED,
       },
@@ -108,42 +102,6 @@ export class SubscriptionsService {
     }
 
     return { status };
-  }
-
-  /** Paynow's server-to-server resulturl callback. NOTE: does not yet verify Paynow's
-   * response hash (see PaynowPaymentProvider's header comment on why that was not safe
-   * to implement without live access to the current docs). Treat this as a convenience
-   * fast-path on top of the authoritative poll-based checkPaymentStatus and add
-   * signature verification here before accepting real payments. */
-  async handleWebhook(payload: Record<string, string>) {
-    const transaction = await this.prisma.paymentTransaction.findUnique({ where: { id: payload.reference } });
-    if (!transaction) {
-      this.logger.warn(`Webhook for unknown payment reference: ${payload.reference}`);
-      return;
-    }
-
-    const status = this.mapPaynowStatus(payload.status);
-    await this.prisma.paymentTransaction.update({ where: { id: transaction.id }, data: { status } });
-
-    if (status === PaymentTransactionStatus.PAID) {
-      await this.activateSubscription(transaction.subscriptionId);
-    }
-  }
-
-  private mapPaynowStatus(paynowStatus?: string): PaymentTransactionStatus {
-    switch ((paynowStatus ?? '').toLowerCase()) {
-      case 'paid':
-      case 'awaiting delivery':
-      case 'delivered':
-        return PaymentTransactionStatus.PAID;
-      case 'cancelled':
-        return PaymentTransactionStatus.CANCELLED;
-      case 'disputed':
-      case 'refunded':
-        return PaymentTransactionStatus.FAILED;
-      default:
-        return PaymentTransactionStatus.PENDING;
-    }
   }
 
   private async activateSubscription(subscriptionId: string) {

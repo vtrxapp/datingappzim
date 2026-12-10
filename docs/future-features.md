@@ -55,7 +55,7 @@ next step once there's product-market fit, not before.
 
 Plan/pricing config (`packages/shared/src/plans.ts`) already supports adding
 more `SubscriptionPlanId` values. `PaymentProvider` already supports
-adding OneMoney/PesePay/card implementations alongside `PaynowPaymentProvider`.
+adding a real implementation (e.g. Velocity) alongside `MockPaymentProvider`.
 Multiple tiers, add-ons, or one-off purchases (e.g., a boost) are
 deliberately not built yet. The brief asked for a single Premium tier for
 MVP.
