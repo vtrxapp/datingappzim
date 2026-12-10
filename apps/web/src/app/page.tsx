@@ -25,11 +25,12 @@ export default function HomePage() {
 
   return (
     <main className="flex flex-1 flex-col justify-between p-6">
-      <div className="mt-16 space-y-4 text-center">
+      <div className="mt-16 space-y-2 text-center">
         <Logo variant="stacked" size={64} />
-        <p className="text-gray-600">
-          Curated introductions for Zimbabweans ready to settle down. No swiping, no games. Just a few
-          thoughtful matches a day and safety built in from the start.
+        <p className="font-serif text-base italic text-brand-600">Built in Zimbabwe, built for marriage.</p>
+        <p className="mx-auto max-w-[280px] text-gray-600">
+          No swiping, no games. Just verified profiles, a few thoughtful matches a day and safety built in
+          from the start.
         </p>
       </div>
       <div className="space-y-3 pb-8">
@@ -39,9 +40,10 @@ export default function HomePage() {
         >
           Get started
         </a>
-        <p className="text-center text-xs text-gray-400">
-          By continuing you agree this app is for marriage-minded adults 18+.
-        </p>
+        <a href="/signup" className="block text-center text-sm font-semibold text-brand-600">
+          Already a member? Log in
+        </a>
+        <p className="text-center text-xs text-gray-400">For marriage-minded adults 18+.</p>
       </div>
     </main>
   );

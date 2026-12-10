@@ -12,6 +12,12 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+h1,
+h2,
+h3 {
+  font-family: var(--font-fraunces), Georgia, 'Times New Roman', serif;
+}
+
 input,
 select,
 textarea,
