@@ -26,7 +26,9 @@ async function bootstrap() {
   );
   app.setGlobalPrefix('api');
 
-  const port = process.env.API_PORT ? Number(process.env.API_PORT) : 4000;
+  // Render (and most PaaS targets) assign the port via PORT and expect the app to
+  // bind to it; API_PORT remains as a local-dev override.
+  const port = Number(process.env.PORT ?? process.env.API_PORT ?? 4000);
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`API listening on http://localhost:${port}/api`);
