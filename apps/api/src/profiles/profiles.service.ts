@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { City, Gender, ProfileRelationshipDto, RelationshipIntent, VerificationStatus } from 'shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
-import { canonicalPair } from '../matching/matching-scoring.util';
+import { canonicalPair } from '../common/pair.util';
 import { toProfileSummaryDto } from './profile-summary.util';
 
 export interface CreateProfileInput {

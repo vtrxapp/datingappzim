@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProfilesService } from '../profiles/profiles.service';
 import { computeAge, toProfileSummaryDto } from '../profiles/profile-summary.util';
 import { startOfTodayUtc } from '../common/date.util';
-import { canonicalPair, scoreCandidate } from './matching-scoring.util';
+import { canonicalPair } from '../common/pair.util';
+import { scoreCandidate } from './matching-scoring.util';
 
 const CANDIDATE_POOL_CAP = 500;
 
