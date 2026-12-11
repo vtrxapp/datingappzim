@@ -19,9 +19,9 @@ export class AuthController {
 
   @Post('otp/request')
   @HttpCode(200)
-  async requestOtp(@Body() dto: RequestOtpDto): Promise<{ ok: true }> {
-    await this.authService.requestOtp(dto.phone);
-    return { ok: true };
+  async requestOtp(@Body() dto: RequestOtpDto): Promise<{ ok: true; debugCode?: string }> {
+    const { debugCode } = await this.authService.requestOtp(dto.phone);
+    return { ok: true, debugCode };
   }
 
   @Post('otp/verify')

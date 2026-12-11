@@ -24,8 +24,10 @@ export default function SignupPage() {
 
     setSubmitting(true);
     try {
-      await api.post('/auth/otp/request', { phone });
-      router.push(`/signup/verify?phone=${encodeURIComponent(phone)}`);
+      const { debugCode } = await api.post<{ ok: true; debugCode?: string }>('/auth/otp/request', { phone });
+      const query = new URLSearchParams({ phone });
+      if (debugCode) query.set('debugCode', debugCode);
+      router.push(`/signup/verify?${query.toString()}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send code. Please try again.');
     } finally {

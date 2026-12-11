@@ -28,9 +28,17 @@ export class AuthService {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
-  async requestOtp(phone: string): Promise<void> {
+  /**
+   * Returns `debugCode` only when SMS_PROVIDER is 'mock' -- i.e. no real SMS
+   * is actually sent -- so a portfolio/demo deployment can show the code
+   * on-screen instead of requiring access to server logs. Never populated
+   * once a real provider (e.g. africastalking) is configured.
+   */
+  async requestOtp(phone: string): Promise<{ debugCode?: string }> {
     const code = await this.otpService.generate(phone);
     await this.notificationsService.sendOtpCode(phone, code);
+    const isMockProvider = this.configService.get<string>('sms.provider') === 'mock';
+    return isMockProvider ? { debugCode: code } : {};
   }
 
   async verifyOtp(phone: string, code: string) {
