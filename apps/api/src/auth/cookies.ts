@@ -3,11 +3,10 @@ import { IssuedTokens } from './auth.service';
 
 export function setAuthCookies(res: Response, tokens: IssuedTokens): void {
   const secure = process.env.NODE_ENV === 'production';
-  // The web app and API are on different registrable domains in production
-  // (e.g. vercel.app vs onrender.com), so the cookie needs SameSite=None to
-  // survive cross-site fetch/XHR requests; SameSite=None requires Secure.
-  // Locally, web and api share the same site (localhost) under Lax.
-  const sameSite = secure ? 'none' : 'lax';
+  // The web app proxies all /api/* requests to this service same-origin (see
+  // apps/web/next.config.js), so the browser always sees this as a same-site
+  // request and Lax is both sufficient and safer than None.
+  const sameSite = 'lax';
 
   res.cookie('access_token', tokens.accessToken, {
     httpOnly: true,

@@ -1,5 +1,3 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000';
-
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -20,7 +18,7 @@ let refreshPromise: Promise<'refreshed' | 'unauthenticated' | 'unavailable'> | n
  */
 function refreshAccessToken(): Promise<'refreshed' | 'unauthenticated' | 'unavailable'> {
   if (!refreshPromise) {
-    refreshPromise = fetch(`${API_BASE_URL}/api/auth/refresh`, {
+    refreshPromise = fetch('/api/auth/refresh', {
       method: 'POST',
       credentials: 'include',
     })
@@ -38,7 +36,9 @@ function refreshAccessToken(): Promise<'refreshed' | 'unauthenticated' | 'unavai
 }
 
 async function request<T>(path: string, init?: RequestInit, isRetry = false): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}/api${path}`, {
+  // Always same-origin: next.config.js rewrites /api/* to the real API, so the
+  // browser never makes a cross-site request (see the rewrite's own comment).
+  const res = await fetch(`/api${path}`, {
     ...init,
     credentials: 'include',
     headers: {
@@ -83,5 +83,3 @@ export const api = {
   delete: <T>(path: string, data?: unknown) =>
     request<T>(path, { method: 'DELETE', body: data !== undefined ? JSON.stringify(data) : undefined }),
 };
-
-export { API_BASE_URL };
