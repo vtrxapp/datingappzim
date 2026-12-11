@@ -104,8 +104,25 @@ docker compose up -d
 
 cp .env.example apps/api/.env
 npm run db:migrate --workspace apps/api   # prisma migrate dev
+```
 
+> **Known issue on a brand-new database:** the `remove_paynow_provider`
+> migration fails with a Postgres "cannot drop type ... because other
+> objects depend on it" error (it's missing an `ALTER TABLE "Subscription"`
+> that a later migration adds). If `db:migrate` stops there, mark it applied
+> and re-run instead of debugging it -- this mirrors how production's
+> migration history already has it recorded:
+> ```bash
+> npx prisma migrate resolve --applied 20261210000000_remove_paynow_provider --schema apps/api/prisma/schema.prisma
+> npm run db:migrate --workspace apps/api
+> ```
+> We haven't rewritten the original migration file itself because production
+> already has it checksummed as "applied"; editing it would make Prisma
+> refuse to deploy there until that checksum is repaired too.
+
+```bash
 npm run dev:api    # http://localhost:4000/api
+
 npm run dev:web    # http://localhost:3000
 ```
 
