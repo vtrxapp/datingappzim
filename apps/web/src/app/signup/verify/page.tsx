@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AuthTokensIssuedDto } from 'shared';
 import { api, ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
@@ -15,6 +15,7 @@ function VerifyForm() {
   const [resendCooldown, setResendCooldown] = useState(0);
   const [debugCode, setDebugCode] = useState(params.get('debugCode'));
   const router = useRouter();
+  const pathname = usePathname();
   const { refresh } = useAuth();
 
   async function handleSubmit(e: React.FormEvent) {
@@ -39,7 +40,14 @@ function VerifyForm() {
         '/auth/otp/request',
         { phone },
       );
+      // The old code is now invalid (a fresh one replaced it in Redis) --
+      // clear whatever the user had typed and the URL's stale copy too, so
+      // a reload after this point shows the current code, not the old one.
+      setCode('');
       setDebugCode(freshDebugCode ?? null);
+      const query = new URLSearchParams({ phone });
+      if (freshDebugCode) query.set('debugCode', freshDebugCode);
+      router.replace(`${pathname}?${query.toString()}`);
       setResendCooldown(60);
       const interval = setInterval(() => {
         setResendCooldown((s) => {
