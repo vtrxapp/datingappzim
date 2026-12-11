@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AuthTokensIssuedDto } from 'shared';
 import { api, ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
@@ -13,7 +13,9 @@ function VerifyForm() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [debugCode, setDebugCode] = useState(params.get('debugCode'));
   const router = useRouter();
+  const pathname = usePathname();
   const { refresh } = useAuth();
 
   async function handleSubmit(e: React.FormEvent) {
@@ -34,7 +36,18 @@ function VerifyForm() {
   async function handleResend() {
     setError(null);
     try {
-      await api.post('/auth/otp/request', { phone });
+      const { debugCode: freshDebugCode } = await api.post<{ ok: true; debugCode?: string }>(
+        '/auth/otp/request',
+        { phone },
+      );
+      // The old code is now invalid (a fresh one replaced it in Redis) --
+      // clear whatever the user had typed and the URL's stale copy too, so
+      // a reload after this point shows the current code, not the old one.
+      setCode('');
+      setDebugCode(freshDebugCode ?? null);
+      const query = new URLSearchParams({ phone });
+      if (freshDebugCode) query.set('debugCode', freshDebugCode);
+      router.replace(`${pathname}?${query.toString()}`);
       setResendCooldown(60);
       const interval = setInterval(() => {
         setResendCooldown((s) => {
@@ -53,6 +66,23 @@ function VerifyForm() {
         <h1 className="text-xl font-bold text-brand-700">Enter the code</h1>
         <p className="text-sm text-gray-500">We sent a code to {phone || 'your phone'}.</p>
       </div>
+
+      {debugCode && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-semibold">Demo mode -- no SMS is actually sent here.</p>
+          <p className="mt-1">
+            Your code is{' '}
+            <button
+              type="button"
+              onClick={() => setCode(debugCode)}
+              className="font-mono text-base font-bold tracking-[0.15em] underline"
+            >
+              {debugCode}
+            </button>
+            .
+          </p>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <input

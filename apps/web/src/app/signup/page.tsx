@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { DEMO_PHONE_NUMBER } from 'shared';
 import { Icon } from '@/components/Icon';
 import { api, ApiError } from '@/lib/api-client';
 
@@ -24,8 +25,10 @@ export default function SignupPage() {
 
     setSubmitting(true);
     try {
-      await api.post('/auth/otp/request', { phone });
-      router.push(`/signup/verify?phone=${encodeURIComponent(phone)}`);
+      const { debugCode } = await api.post<{ ok: true; debugCode?: string }>('/auth/otp/request', { phone });
+      const query = new URLSearchParams({ phone });
+      if (debugCode) query.set('debugCode', debugCode);
+      router.push(`/signup/verify?${query.toString()}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send code. Please try again.');
     } finally {
@@ -63,6 +66,13 @@ export default function SignupPage() {
             className="w-full rounded-[14px] bg-brand-500 px-[18px] py-[13px] text-[15px] font-bold text-cream transition-transform active:scale-[0.98] disabled:opacity-50"
           >
             {submitting ? 'Sending…' : 'Send code'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPhone(DEMO_PHONE_NUMBER)}
+            className="text-[13px] text-ink-muted underline"
+          >
+            No real phone handy? Try the demo number
           </button>
         </form>
       </div>
