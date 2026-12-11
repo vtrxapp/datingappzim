@@ -9,17 +9,27 @@ export class ApiError extends Error {
   }
 }
 
-let refreshPromise: Promise<boolean> | null = null;
+let refreshPromise: Promise<'refreshed' | 'unauthenticated' | 'unavailable'> | null = null;
 
-/** Coalesces concurrent 401s into a single refresh call instead of one per request. */
-function refreshAccessToken(): Promise<boolean> {
+/**
+ * Coalesces concurrent 401s into a single refresh call instead of one per request.
+ * Distinguishes a definitive "refresh token is invalid/expired" (401 from the API --
+ * the user is genuinely logged out) from a transient failure (network error, 5xx):
+ * the latter must not be treated as a logout, or a brief API blip would bounce a
+ * still-valid session back to the phone entry screen exactly like the bug this fixes.
+ */
+function refreshAccessToken(): Promise<'refreshed' | 'unauthenticated' | 'unavailable'> {
   if (!refreshPromise) {
     refreshPromise = fetch(`${API_BASE_URL}/api/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
     })
-      .then((res) => res.ok)
-      .catch(() => false)
+      .then((res) => {
+        if (res.ok) return 'refreshed' as const;
+        if (res.status === 401) return 'unauthenticated' as const;
+        return 'unavailable' as const;
+      })
+      .catch(() => 'unavailable' as const)
       .finally(() => {
         refreshPromise = null;
       });
@@ -42,9 +52,15 @@ async function request<T>(path: string, init?: RequestInit, isRetry = false): Pr
   // screen even though their 30-day refresh token is still good. Refresh once and
   // retry instead of surfacing the 401.
   if (res.status === 401 && !isRetry && path !== '/auth/refresh') {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
+    const outcome = await refreshAccessToken();
+    if (outcome === 'refreshed') {
       return request<T>(path, init, true);
+    }
+    if (outcome === 'unavailable') {
+      // The refresh endpoint itself is unreachable or erroring -- not proof the
+      // session is invalid. Surface a distinct, retryable error instead of the
+      // original 401, so callers don't treat a network blip as a logout.
+      throw new ApiError('Could not reach the server. Check your connection and try again.', 0);
     }
   }
 
