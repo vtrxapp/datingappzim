@@ -4,6 +4,22 @@ const withPWA = require('@ducanh2912/next-pwa').default({
   cacheOnFrontEndNav: true,
 });
 
+// NODE_ENV is always 'production' during `next build`, including local builds and CI
+// (apps/web's own build step), so it can't tell us whether this is a real Vercel
+// deployment. VERCEL is set by Vercel's build/runtime itself and nowhere else, so it's
+// the right signal to require (and validate) API_PROXY_ORIGIN -- a silent fallback to
+// localhost here would mean the deployed site simply can't reach the real API, and a
+// plain http:// origin would mean auth cookies proxy over an unencrypted hop.
+const apiProxyOrigin = process.env.API_PROXY_ORIGIN ?? 'http://localhost:4000';
+if (process.env.VERCEL) {
+  if (!process.env.API_PROXY_ORIGIN) {
+    throw new Error('API_PROXY_ORIGIN must be set as a Vercel project environment variable.');
+  }
+  if (!apiProxyOrigin.startsWith('https://')) {
+    throw new Error(`API_PROXY_ORIGIN must be an https:// URL on Vercel, got: ${apiProxyOrigin}`);
+  }
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -16,7 +32,6 @@ const nextConfig = {
     // verification succeeds but the session cookie never lands, bouncing the user
     // straight back to the phone entry screen. Routing requests through our own
     // origin makes the auth cookie genuinely first-party everywhere.
-    const apiProxyOrigin = process.env.API_PROXY_ORIGIN ?? 'http://localhost:4000';
     return [{ source: '/api/:path*', destination: `${apiProxyOrigin}/api/:path*` }];
   },
   images: {
