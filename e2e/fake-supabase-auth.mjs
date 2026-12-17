@@ -17,12 +17,14 @@ export function startFakeSupabaseAuth({ port, code = '123456' }) {
     down: false,
     accessTtlSeconds: 3600,
     usersByPhone: new Map(), // phone(no +) -> user
-    refreshTokens: new Map(), // token -> userId
+    refreshTokens: new Map(), // token -> { userId, authTime }
     lastOtpAt: new Map(),
     calls: [],
   };
 
-  function sign(user) {
+  // authTime: when this session's OTP was verified (seconds). Like real Supabase,
+  // refreshed tokens keep the original time in their `amr` claim.
+  function sign(user, authTime) {
     const now = Math.floor(Date.now() / 1000);
     const header = b64url(JSON.stringify({ alg: 'ES256', typ: 'JWT', kid }));
     const payload = b64url(
@@ -35,6 +37,7 @@ export function startFakeSupabaseAuth({ port, code = '123456' }) {
         iat: now,
         exp: now + state.accessTtlSeconds,
         session_id: randomUUID(),
+        amr: [{ method: 'otp', timestamp: authTime }],
       }),
     );
     const signer = createSign('SHA256');
@@ -43,11 +46,11 @@ export function startFakeSupabaseAuth({ port, code = '123456' }) {
     return `${header}.${payload}.${signature}`;
   }
 
-  function session(user) {
+  function session(user, authTime = Math.floor(Date.now() / 1000)) {
     const refresh = randomUUID();
-    state.refreshTokens.set(refresh, user.id);
+    state.refreshTokens.set(refresh, { userId: user.id, authTime });
     return {
-      access_token: sign(user),
+      access_token: sign(user, authTime),
       token_type: 'bearer',
       expires_in: state.accessTtlSeconds,
       expires_at: Math.floor(Date.now() / 1000) + state.accessTtlSeconds,
@@ -128,15 +131,15 @@ export function startFakeSupabaseAuth({ port, code = '123456' }) {
         return send(200, session(user));
       }
       case '/auth/v1/token': {
-        const userId = state.refreshTokens.get(body.refresh_token);
-        if (!userId) return fail(400, 'refresh_token_not_found', 'Invalid Refresh Token: Refresh Token Not Found');
+        const stored = state.refreshTokens.get(body.refresh_token);
+        if (!stored) return fail(400, 'refresh_token_not_found', 'Invalid Refresh Token: Refresh Token Not Found');
         state.refreshTokens.delete(body.refresh_token);
-        const user = [...state.usersByPhone.values()].find((u) => u.id === userId);
-        return send(200, session(user));
+        const user = [...state.usersByPhone.values()].find((u) => u.id === stored.userId);
+        return send(200, session(user, stored.authTime));
       }
       case '/auth/v1/logout': {
         const user = userFromToken(req.headers.authorization);
-        if (user) for (const [t, id] of state.refreshTokens) if (id === user.id) state.refreshTokens.delete(t);
+        if (user) for (const [t, s] of state.refreshTokens) if (s.userId === user.id) state.refreshTokens.delete(t);
         res.writeHead(204, cors).end();
         return;
       }

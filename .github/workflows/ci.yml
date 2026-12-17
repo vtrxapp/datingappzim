@@ -66,6 +66,8 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://tariro:tariro@localhost:5432/tariro?schema=public
+      # The CI database is a throwaway service container, so the e2e suite may wipe it.
+      E2E_DATABASE_URL: postgresql://tariro:tariro@localhost:5432/tariro?schema=public
     steps:
       - uses: actions/checkout@v4
         with:

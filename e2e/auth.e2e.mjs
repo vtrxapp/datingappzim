@@ -3,8 +3,9 @@
 // is simulated (./fake-supabase-auth.mjs), because a live project can't be
 // driven by automated tests without sending real SMS.
 //
-// Run with `npm run test:e2e` (builds first). Needs DATABASE_URL pointing at a
-// disposable Postgres: the User table is wiped between tests.
+// Run with `npm run test:e2e` (builds first). Needs E2E_DATABASE_URL pointing at
+// a disposable Postgres database: the User table is wiped between tests, so the
+// suite refuses to run against anything you haven't explicitly handed it.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -18,7 +19,15 @@ const API_PORT = 4100;
 const WEB_PORT = 3100;
 const WEB = `http://localhost:${WEB_PORT}`;
 const CODE = '123456';
-const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://tariro:tariro@localhost:5432/tariro?schema=public';
+const DATABASE_URL = process.env.E2E_DATABASE_URL;
+if (!DATABASE_URL) {
+  console.error(
+    'E2E_DATABASE_URL is not set. These tests delete every user in the database they run against,\n' +
+      'so point it at a throwaway database (with migrations applied), never your development data:\n' +
+      '  E2E_DATABASE_URL=postgresql://tariro:tariro@localhost:5432/tariro_e2e?schema=public npm run test:e2e',
+  );
+  process.exit(1);
+}
 
 const children = [];
 function run(cmd, args, env) {

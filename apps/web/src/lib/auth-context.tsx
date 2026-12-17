@@ -61,10 +61,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // sign-in, a sign-out, another tab) are dropped instead of overwriting state.
   const generation = useRef(0);
   const authUserId = useRef<string | null>(null);
+  // Set when an OTP was just verified and the sign-in handshake hasn't completed
+  // yet, so a retry after "unavailable" finishes that handshake rather than
+  // falling back to a plain read.
+  const pendingHandshakeFor = useRef<string | null>(null);
 
   const markSignedOut = useCallback((by: 'logout' | 'session_ended' = 'session_ended') => {
     generation.current += 1;
     authUserId.current = null;
+    pendingHandshakeFor.current = null;
     setMe(null);
     setReconnecting(false);
     setSignedOutBy(by);
@@ -80,9 +85,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const load = useCallback(
     async (session: Session, mode: 'startSession' | 'me') => {
       const gen = ++generation.current;
+      const sameUser = authUserId.current === session.user.id;
       authUserId.current = session.user.id;
+      if (mode === 'startSession') pendingHandshakeFor.current = session.user.id;
       setSignedOutBy(null);
-      setStatus((s) => (s === 'signed_in' ? s : 'loading'));
+      if (sameUser) {
+        // Re-checking the same account: keep showing it while we do.
+        setStatus((s) => (s === 'signed_in' ? s : 'loading'));
+      } else {
+        // A different person: never leave the previous account's data on screen.
+        setMe(null);
+        setStatus('loading');
+      }
       setReconnecting(false);
 
       for (let attempt = 0; ; attempt++) {
@@ -92,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               ? await api.post<SessionStartedDto>('/auth/session', undefined, OWN_REQUEST)
               : await api.get<MeDto>('/auth/me', OWN_REQUEST);
           if (gen !== generation.current) return;
+          if (pendingHandshakeFor.current === session.user.id) pendingHandshakeFor.current = null;
           setMe({
             userId: result.userId,
             phone: result.phone,
@@ -156,8 +171,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void getSupabase()
       .auth.getSession()
       .then(({ data }) => {
-        if (data.session) void load(data.session, 'me');
-        else markSignedOut();
+        if (!data.session) {
+          markSignedOut();
+          return;
+        }
+        const mode = pendingHandshakeFor.current === data.session.user.id ? 'startSession' : 'me';
+        void load(data.session, mode);
       });
   }, [load, markSignedOut]);
 
@@ -185,7 +204,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [status, retry]);
 
   const refresh = useCallback(async () => {
+    const gen = generation.current;
     const result = await api.get<MeDto>('/auth/me', OWN_REQUEST);
+    // Signed out (or switched account) while this was in flight: drop the answer.
+    if (gen !== generation.current || authUserId.current === null) return;
     setMe(result);
     setStatus('signed_in');
   }, []);

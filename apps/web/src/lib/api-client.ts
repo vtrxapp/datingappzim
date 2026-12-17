@@ -31,8 +31,9 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 /**
  * The current access token. getSession() reads local storage and only goes to
  * the network when the token has expired and must be refreshed; a refresh that
- * fails because Supabase is unreachable surfaces as "unavailable", never as a
- * sign-out.
+ * fails because Supabase is unreachable, overloaded (5xx) or rate limiting (429)
+ * surfaces as "unavailable", never as a sign-out. Only a definite rejection of
+ * the session (e.g. a revoked refresh token) returns null.
  */
 async function getAccessToken(forceRefresh = false): Promise<string | null> {
   const auth = getSupabase().auth;
@@ -40,6 +41,10 @@ async function getAccessToken(forceRefresh = false): Promise<string | null> {
   if (error) {
     if (isAuthRetryableFetchError(error)) {
       throw new ApiError(UNREACHABLE_MESSAGE, 0);
+    }
+    const status = (error as { status?: number }).status;
+    if (typeof status === 'number' && (status >= 500 || status === 429)) {
+      throw new ApiError('Sign-in service is busy. Please try again in a moment.', 503);
     }
     return null;
   }

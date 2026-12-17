@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, User } from '@prisma/client';
 import { UsersService } from './users.service';
@@ -45,7 +45,11 @@ function fakePrisma(seed: Partial<User>[] = []) {
 }
 
 const config = (adminPhone: string | null = null) => ({ get: () => adminPhone }) as unknown as ConfigService;
-const identity = { authUserId: '11111111-1111-1111-1111-111111111111', phone: '+263771234567' };
+const identity = {
+  authUserId: '11111111-1111-1111-1111-111111111111',
+  phone: '+263771234567',
+  authenticatedAtMs: Date.now(), // just verified an OTP
+};
 
 describe('UsersService', () => {
   it('creates a new user on first sign-in', async () => {
@@ -115,5 +119,47 @@ describe('UsersService', () => {
     await service.resolveForRequest(identity);
     await service.resolveForRequest(identity);
     expect(user.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reopen a closed account from a session that predates a fresh OTP', async () => {
+    const { prisma, rows } = fakePrisma([
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: new Date(), status: 'DEACTIVATED' },
+    ]);
+    const service = new UsersService(prisma, config());
+    const staleSession = { ...identity, authenticatedAtMs: Date.now() - 60 * 60_000 };
+    await expect(service.signIn(staleSession)).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(service.signIn({ ...identity, authenticatedAtMs: null })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(rows[0].deletedAt).not.toBeNull();
+  });
+
+  it('never moves an account already linked to a different sign-in', async () => {
+    const { prisma, rows } = fakePrisma([
+      { phone: identity.phone, authUserId: '22222222-2222-2222-2222-222222222222', onboardingComplete: true },
+    ]);
+    await expect(new UsersService(prisma, config()).signIn(identity)).rejects.toBeInstanceOf(ConflictException);
+    expect(rows[0].authUserId).toBe('22222222-2222-2222-2222-222222222222');
+  });
+
+  it('grants ADMIN to the bootstrap phone when linking an existing account', async () => {
+    const { prisma, rows } = fakePrisma([{ phone: identity.phone }]);
+    await new UsersService(prisma, config(identity.phone)).signIn(identity);
+    expect(rows[0]).toMatchObject({ authUserId: identity.authUserId, role: 'ADMIN' });
+  });
+
+  it('keeps a deactivation that lands while a lookup is in flight', async () => {
+    const { prisma, rows, user } = fakePrisma([{ phone: identity.phone, authUserId: identity.authUserId }]);
+    const service = new UsersService(prisma, config());
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const activeSnapshot = { ...rows[0] };
+    user.findUnique.mockImplementationOnce(async () => {
+      await gate; // the lookup read the row while it was still active...
+      return activeSnapshot;
+    });
+    const inFlight = service.resolveForRequest(identity);
+    await service.deactivate('user-0'); // ...and the account was closed before it finished
+    release();
+    await inFlight;
+    expect(await service.resolveForRequest(identity)).toBeNull();
   });
 });

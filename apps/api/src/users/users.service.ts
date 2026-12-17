@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, User } from '@prisma/client';
 import { UserRole, UserStatus } from 'shared';
@@ -9,6 +9,12 @@ const PRESENCE_TOUCH_INTERVAL_MS = 60_000;
 /** How long a resolved authUserId -> user mapping is reused before re-reading the row. */
 const RESOLVE_CACHE_MS = 30_000;
 const RESOLVE_CACHE_MAX = 5_000;
+/**
+ * A closed account is only reopened by a session whose OTP was verified this
+ * recently. A session that merely stayed alive (or was refreshed) since before
+ * the account was closed must sign in again with a new code.
+ */
+const REACTIVATION_MAX_AUTH_AGE_MS = 10 * 60_000;
 
 interface ResolvedUser {
   id: string;
@@ -19,7 +25,12 @@ interface ResolvedUser {
 export class UsersService {
   // Both maps live on a singleton provider, so they persist across requests.
   private readonly lastTouched = new Map<string, number>();
-  private readonly resolved = new Map<string, { user: ResolvedUser | null; expiresAtMs: number }>();
+  private readonly resolved = new Map<
+    string,
+    { user: ResolvedUser | null; expiresAtMs: number; version: number }
+  >();
+  /** Increases with every cache write; tells whether an entry was written after a lookup began. */
+  private resolvedVersion = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -38,18 +49,26 @@ export class UsersService {
    */
   async signIn(identity: VerifiedIdentity): Promise<{ user: User; isNewUser: boolean }> {
     const { user, isNewUser } = await this.linkOrCreate(identity);
-    this.resolved.delete(identity.authUserId);
 
     if (user.deletedAt) {
+      const authAgeMs = identity.authenticatedAtMs === null ? Infinity : Date.now() - identity.authenticatedAtMs;
+      if (authAgeMs > REACTIVATION_MAX_AUTH_AGE_MS) {
+        throw new UnauthorizedException({
+          code: 'ACCOUNT_INACTIVE',
+          message: 'This account is closed. Sign in again with a new code to reopen it.',
+        });
+      }
       const reactivated = await this.prisma.user.update({
         where: { id: user.id },
         data: { deletedAt: null, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() },
       });
+      this.cacheResolution(identity.authUserId, { id: reactivated.id, role: reactivated.role as UserRole });
       return { user: reactivated, isNewUser: false };
     }
     if (!isNewUser) {
       await this.prisma.user.update({ where: { id: user.id }, data: { phoneVerifiedAt: new Date() } });
     }
+    this.cacheResolution(identity.authUserId, { id: user.id, role: user.role as UserRole });
     return { user, isNewUser };
   }
 
@@ -60,21 +79,33 @@ export class UsersService {
    * account. Never reactivates; only signIn() does.
    */
   async resolveForRequest(identity: VerifiedIdentity): Promise<ResolvedUser | null> {
-    const now = Date.now();
+    const startedAtVersion = this.resolvedVersion;
     const cached = this.resolved.get(identity.authUserId);
-    if (cached && cached.expiresAtMs > now) {
+    if (cached && cached.expiresAtMs > Date.now()) {
       return cached.user;
     }
 
     const { user } = await this.linkOrCreate(identity);
     const result: ResolvedUser | null = user.deletedAt ? null : { id: user.id, role: user.role as UserRole };
 
+    // A sign-in or deactivation that finished while we were reading wins: don't
+    // overwrite its fresher answer with what we read before it happened.
+    const current = this.resolved.get(identity.authUserId);
+    if (current && current.version > startedAtVersion) {
+      return current.user;
+    }
+    this.cacheResolution(identity.authUserId, result);
+    return result;
+  }
+
+  private cacheResolution(authUserId: string, user: ResolvedUser | null): void {
+    const now = Date.now();
+    this.resolved.delete(authUserId); // re-insert at the end, so eviction stays oldest-first
     if (this.resolved.size >= RESOLVE_CACHE_MAX) {
       const oldest = this.resolved.keys().next().value;
       if (oldest !== undefined) this.resolved.delete(oldest);
     }
-    this.resolved.set(identity.authUserId, { user: result, expiresAtMs: now + RESOLVE_CACHE_MS });
-    return result;
+    this.resolved.set(authUserId, { user, expiresAtMs: now + RESOLVE_CACHE_MS, version: ++this.resolvedVersion });
   }
 
   /**
@@ -97,17 +128,10 @@ export class UsersService {
 
     const byPhone = await this.prisma.user.findUnique({ where: { phone } });
     if (byPhone) {
-      // Supabase enforces one auth user per phone, so if this row points at a
-      // different (since-deleted) auth user, the phone's current owner is this one.
-      const relinked = await this.prisma.user.update({
-        where: { id: byPhone.id },
-        data: { authUserId: identity.authUserId },
-      });
-      return { user: relinked, isNewUser: false };
+      return { user: await this.linkExisting(byPhone, identity.authUserId), isNewUser: false };
     }
 
-    const adminBootstrapPhone = this.configService.get<string | null>('adminBootstrapPhone');
-    const role = adminBootstrapPhone && phone === adminBootstrapPhone ? UserRole.ADMIN : UserRole.USER;
+    const role = this.isBootstrapAdminPhone(phone) ? UserRole.ADMIN : UserRole.USER;
     try {
       const created = await this.prisma.user.create({
         data: { phone, authUserId: identity.authUserId, role, phoneVerifiedAt: new Date() },
@@ -119,20 +143,39 @@ export class UsersService {
           where: { OR: [{ authUserId: identity.authUserId }, { phone }] },
         });
         if (winner) {
-          if (winner.authUserId !== identity.authUserId) {
-            return {
-              user: await this.prisma.user.update({
-                where: { id: winner.id },
-                data: { authUserId: identity.authUserId },
-              }),
-              isNewUser: false,
-            };
+          if (winner.authUserId === identity.authUserId) {
+            return { user: winner, isNewUser: false };
           }
-          return { user: winner, isNewUser: false };
+          return { user: await this.linkExisting(winner, identity.authUserId), isNewUser: false };
         }
       }
       throw error;
     }
+  }
+
+  /**
+   * Links a User row that has no Supabase identity yet (an account created before
+   * the move to Supabase Auth). A row already linked to a different identity is
+   * never moved: that would hand one person's account, matches and messages to
+   * whoever now holds the number. Support resolves those cases by hand.
+   */
+  private async linkExisting(user: User, authUserId: string): Promise<User> {
+    if (user.authUserId && user.authUserId !== authUserId) {
+      throw new ConflictException({
+        code: 'PHONE_LINKED_ELSEWHERE',
+        message: 'This phone number is already linked to another Tariro sign-in. Please contact support.',
+      });
+    }
+    const promoteToAdmin = this.isBootstrapAdminPhone(user.phone) && user.role !== UserRole.ADMIN;
+    return this.prisma.user.update({
+      where: { id: user.id },
+      data: { authUserId, ...(promoteToAdmin ? { role: UserRole.ADMIN } : {}) },
+    });
+  }
+
+  private isBootstrapAdminPhone(phone: string): boolean {
+    const adminBootstrapPhone = this.configService.get<string | null>('adminBootstrapPhone');
+    return Boolean(adminBootstrapPhone) && phone === adminBootstrapPhone;
   }
 
   /** Fire-and-forget presence tracking; must never slow down or fail the request it rides on. */
@@ -155,7 +198,9 @@ export class UsersService {
       where: { id: userId },
       data: { deletedAt: new Date(), status: UserStatus.DEACTIVATED },
     });
-    if (user.authUserId) this.resolved.delete(user.authUserId);
+    // Recorded as "closed" rather than just evicted, so a lookup already in flight
+    // can't put the stale "active" answer back.
+    if (user.authUserId) this.cacheResolution(user.authUserId, null);
     return user;
   }
 }

@@ -25,11 +25,23 @@ describe('SupabaseAuthService', () => {
 
   it('returns the auth user id and an E.164 phone for a valid token', async () => {
     getClaims.mockResolvedValue({
-      data: { claims: { sub: 'u-1', role: 'authenticated', phone: '263771234567', exp: inOneHour() } },
+      data: {
+        claims: {
+          sub: 'u-1',
+          role: 'authenticated',
+          phone: '263771234567',
+          exp: inOneHour(),
+          amr: [{ method: 'otp', timestamp: 1_800_000_000 }],
+        },
+      },
       error: null,
     });
     const service = new SupabaseAuthService(validConfig);
-    await expect(service.verifyAccessToken('tok')).resolves.toEqual({ authUserId: 'u-1', phone: '+263771234567' });
+    expect(service.peekVerified('tok')).toBeNull();
+    const expected = { authUserId: 'u-1', phone: '+263771234567', authenticatedAtMs: 1_800_000_000_000 };
+    await expect(service.verifyAccessToken('tok')).resolves.toEqual(expected);
+    // Once verified, the rate limiter can key by user without verifying again.
+    expect(service.peekVerified('tok')).toEqual(expected);
   });
 
   it('caches a verified token so repeat requests skip verification', async () => {

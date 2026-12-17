@@ -13,6 +13,22 @@ export interface VerifiedIdentity {
   authUserId: string;
   /** E.164 phone number (with leading +), or null if the auth user has no phone. */
   phone: string | null;
+  /**
+   * When the person last proved who they are (the OTP verification that started
+   * this session), in ms since epoch, from the token's `amr` claim. Refreshing a
+   * session keeps the original time, so this tells a fresh sign-in from an old
+   * session. Null if the token doesn't say.
+   */
+  authenticatedAtMs: number | null;
+}
+
+/** Latest authentication time in a token's `amr` claim ([{ method, timestamp }], seconds), in ms. */
+function authenticatedAtFromAmr(amr: unknown): number | null {
+  if (!Array.isArray(amr)) return null;
+  const times = amr
+    .map((entry) => (entry && typeof entry.timestamp === 'number' ? entry.timestamp * 1000 : NaN))
+    .filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : null;
 }
 
 interface CacheEntry {
@@ -69,6 +85,16 @@ export class SupabaseAuthService {
     });
   }
 
+  /**
+   * The identity for a token this instance has already verified, without doing
+   * any verification work. Lets the rate limiter key by user for known tokens
+   * while unknown tokens are limited by IP before anything is verified.
+   */
+  peekVerified(token: string): VerifiedIdentity | null {
+    const cached = this.cache.get(token);
+    return cached && cached.expiresAtMs > Date.now() ? cached.identity : null;
+  }
+
   async verifyAccessToken(token: string): Promise<VerifiedIdentity> {
     const now = Date.now();
     const cached = this.cache.get(token);
@@ -105,6 +131,7 @@ export class SupabaseAuthService {
     const identity: VerifiedIdentity = {
       authUserId: claims.sub,
       phone: toE164(typeof claims.phone === 'string' ? claims.phone : null),
+      authenticatedAtMs: authenticatedAtFromAmr((claims as { amr?: unknown }).amr),
     };
 
     const tokenExpiresAtMs = typeof claims.exp === 'number' ? claims.exp * 1000 : now;
