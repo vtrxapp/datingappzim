@@ -105,6 +105,8 @@ enum PaymentTransactionStatus {
 model User {
   id                String    @id @default(uuid())
   phone             String    @unique
+  /// Supabase Auth user id (auth.users.id). Null only for accounts that have not signed in since the move to Supabase Auth.
+  authUserId        String?   @unique @db.Uuid
   phoneVerifiedAt   DateTime?
   role              UserRole  @default(USER)
   status            UserStatus @default(ACTIVE)
