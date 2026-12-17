@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createClient, isAuthRetryableFetchError, SupabaseClient } from '@supabase/supabase-js';
+import { GoTrueClient, isAuthRetryableFetchError } from '@supabase/auth-js';
 
 /** The identity a verified Supabase access token proves. */
 export interface VerifiedIdentity {
@@ -45,7 +45,7 @@ export function toE164(phone: string | undefined | null): string | null {
 @Injectable()
 export class SupabaseAuthService {
   private readonly logger = new Logger(SupabaseAuthService.name);
-  private readonly client: SupabaseClient;
+  private readonly auth: GoTrueClient;
   private readonly cache = new Map<string, CacheEntry>();
 
   constructor(configService: ConfigService) {
@@ -57,8 +57,15 @@ export class SupabaseAuthService {
         'SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set: the API verifies Supabase Auth sessions with them.',
       );
     }
-    this.client = createClient(url, publishableKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    // The standalone Auth client, not supabase-js's createClient(): that also builds a
+    // Realtime client, which needs a native WebSocket (Node 22+) and crashes the API at
+    // boot on Node 20. Verifying tokens only ever needs Auth.
+    this.auth = new GoTrueClient({
+      url: `${url.replace(/\/+$/, '')}/auth/v1`,
+      headers: { apikey: publishableKey, Authorization: `Bearer ${publishableKey}` },
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
     });
   }
 
@@ -70,9 +77,9 @@ export class SupabaseAuthService {
     }
     if (cached) this.cache.delete(token);
 
-    let result: Awaited<ReturnType<SupabaseClient['auth']['getClaims']>>;
+    let result: Awaited<ReturnType<GoTrueClient['getClaims']>>;
     try {
-      result = await this.client.auth.getClaims(token);
+      result = await this.auth.getClaims(token);
     } catch (error) {
       // Non-auth errors (e.g. a malformed token that can't be decoded) are the caller's fault.
       this.logger.debug(`Token verification threw: ${(error as Error).message}`);

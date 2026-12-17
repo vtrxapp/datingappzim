@@ -1,12 +1,12 @@
 import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/auth-js';
 import { SupabaseAuthService, toE164 } from './supabase-auth.service';
 
 const getClaims = jest.fn();
-jest.mock('@supabase/supabase-js', () => {
-  const actual = jest.requireActual('@supabase/supabase-js');
-  return { ...actual, createClient: jest.fn(() => ({ auth: { getClaims } })) };
+jest.mock('@supabase/auth-js', () => {
+  const actual = jest.requireActual('@supabase/auth-js');
+  return { ...actual, GoTrueClient: jest.fn(() => ({ getClaims })) };
 });
 
 function config(values: Record<string, string | undefined>) {
