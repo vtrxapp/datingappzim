@@ -4,23 +4,20 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { Logo } from '@/components/Logo';
+import { AuthStatusScreen } from '@/components/AuthStatusScreen';
 
 export default function HomePage() {
-  const { me, loading } = useAuth();
+  const { status, me } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (loading) return;
-    if (!me) return;
-    router.replace(me.onboardingComplete ? '/matches' : '/onboarding');
-  }, [loading, me, router]);
+    if (status === 'signed_in' && me) {
+      router.replace(me.onboardingComplete ? '/matches' : '/onboarding');
+    }
+  }, [status, me, router]);
 
-  if (loading) {
-    return <div className="flex flex-1 items-center justify-center p-8 text-sm text-gray-500">Loading…</div>;
-  }
-
-  if (me) {
-    return null;
+  if (status !== 'signed_out') {
+    return <AuthStatusScreen />;
   }
 
   return (

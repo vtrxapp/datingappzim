@@ -3,8 +3,13 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { AuthStatusScreen } from './AuthStatusScreen';
 
-/** Wrap any page that requires a signed-in (and, by default, onboarded) user. */
+/**
+ * Wrap any page that requires a signed-in (and, by default, onboarded) user.
+ * Only a definite sign-out redirects to /signup; a slow or unreachable API shows
+ * a waiting/retry screen instead, so a cold server never looks like a logout.
+ */
 export function AuthGate({
   children,
   requireOnboarding = true,
@@ -12,24 +17,19 @@ export function AuthGate({
   children: React.ReactNode;
   requireOnboarding?: boolean;
 }) {
-  const { me, loading } = useAuth();
+  const { status, me } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (loading) return;
-    if (!me) {
+    if (status === 'signed_out') {
       router.replace('/signup');
-      return;
-    }
-    if (requireOnboarding && !me.onboardingComplete) {
+    } else if (status === 'signed_in' && me && requireOnboarding && !me.onboardingComplete) {
       router.replace('/onboarding');
     }
-  }, [loading, me, requireOnboarding, router]);
+  }, [status, me, requireOnboarding, router]);
 
-  if (loading || !me || (requireOnboarding && !me.onboardingComplete)) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-8 text-sm text-gray-500">Loading…</div>
-    );
+  if (status !== 'signed_in' || !me || (requireOnboarding && !me.onboardingComplete)) {
+    return <AuthStatusScreen />;
   }
 
   return <>{children}</>;

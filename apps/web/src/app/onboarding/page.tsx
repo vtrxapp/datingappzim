@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { computeAge, MIN_AGE, QUESTIONNAIRE, QuestionDefinition } from 'shared';
 import { api, ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
+import { AuthStatusScreen } from '@/components/AuthStatusScreen';
 
 type AnswerMap = Record<string, unknown>;
 
@@ -18,7 +19,7 @@ function maxDobForMinAge(): string {
 }
 
 export default function OnboardingPage() {
-  const { me, loading, refresh } = useAuth();
+  const { status, me, refresh } = useAuth();
   const router = useRouter();
 
   // Photo and hobbies are deliberately left out of onboarding to keep signup
@@ -39,12 +40,12 @@ export default function OnboardingPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!loading && !me) router.replace('/signup');
-    if (!loading && me?.onboardingComplete) router.replace('/matches');
-  }, [loading, me, router]);
+    if (status === 'signed_out') router.replace('/signup');
+    if (status === 'signed_in' && me?.onboardingComplete) router.replace('/matches');
+  }, [status, me, router]);
 
-  if (loading || !me || me.onboardingComplete) {
-    return <div className="flex flex-1 items-center justify-center p-8 text-sm text-gray-500">Loading…</div>;
+  if (status !== 'signed_in' || !me || me.onboardingComplete) {
+    return <AuthStatusScreen />;
   }
 
   const currentKey = steps[stepIndex];

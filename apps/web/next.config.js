@@ -2,6 +2,28 @@ const withPWA = require('@ducanh2912/next-pwa').default({
   dest: 'public',
   disable: process.env.NODE_ENV === 'development',
   cacheOnFrontEndNav: true,
+  // Our rules run first; a rule reusing a default rule's cacheName replaces it.
+  extendDefaultRuntimeCaching: true,
+  workboxOptions: {
+    runtimeCaching: [
+      {
+        // The default 'apis' rule caches GET /api/* for 24h and serves the cached
+        // copy whenever the network takes >10s, which a sleeping API always does:
+        // stale account data, and on a shared phone, someone else's. Never cache it.
+        urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith('/api/'),
+        handler: 'NetworkOnly',
+        method: 'GET',
+        options: { cacheName: 'apis' },
+      },
+      {
+        // Supabase Auth / data endpoints must always hit the network (the default
+        // 'cross-origin' rule would otherwise cache GETs such as /auth/v1/user).
+        urlPattern: ({ url }) => /^\/(auth|rest)\/v1\//.test(url.pathname),
+        handler: 'NetworkOnly',
+        options: { cacheName: 'supabase-api' },
+      },
+    ],
+  },
 });
 
 // NODE_ENV is always 'production' during `next build`, including local builds and CI
@@ -9,9 +31,14 @@ const withPWA = require('@ducanh2912/next-pwa').default({
 // deployment. VERCEL is set by Vercel's build/runtime itself and nowhere else, so it's
 // the right signal to require (and validate) API_PROXY_ORIGIN -- a silent fallback to
 // localhost here would mean the deployed site simply can't reach the real API, and a
-// plain http:// origin would mean auth cookies proxy over an unencrypted hop.
+// plain http:// origin would mean bearer tokens proxy over an unencrypted hop.
 const apiProxyOrigin = process.env.API_PROXY_ORIGIN ?? 'http://localhost:4000';
 if (process.env.VERCEL) {
+  for (const name of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY']) {
+    if (!process.env[name]) {
+      throw new Error(`${name} must be set as a Vercel project environment variable (Supabase Auth).`);
+    }
+  }
   if (!process.env.API_PROXY_ORIGIN) {
     throw new Error('API_PROXY_ORIGIN must be set as a Vercel project environment variable.');
   }
@@ -25,13 +52,9 @@ const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['shared'],
   async rewrites() {
-    // Proxy same-origin so the browser never sees the API's real domain. The API and
-    // web app are on different registrable domains in production (vercel.app vs
-    // onrender.com); a cookie set across that boundary is a third-party cookie, which
-    // Safari, Firefox strict mode and Brave block outright regardless of SameSite --
-    // verification succeeds but the session cookie never lands, bouncing the user
-    // straight back to the phone entry screen. Routing requests through our own
-    // origin makes the auth cookie genuinely first-party everywhere.
+    // Proxy same-origin so the browser never talks to the API's real domain: no
+    // CORS preflight on every authenticated call, and the API's host can change
+    // without a frontend release.
     return [{ source: '/api/:path*', destination: `${apiProxyOrigin}/api/:path*` }];
   },
   images: {

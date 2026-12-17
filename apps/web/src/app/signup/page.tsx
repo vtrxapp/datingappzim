@@ -1,9 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/Icon';
-import { api, ApiError } from '@/lib/api-client';
+import { useAuth } from '@/lib/auth-context';
+import { describeAuthError } from '@/lib/auth-errors';
+import { getSupabase } from '@/lib/supabase';
 
 const E164_REGEX = /^\+[1-9]\d{7,14}$/;
 
@@ -12,6 +14,14 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const router = useRouter();
+  const { status, me } = useAuth();
+
+  // Already signed in (e.g. opened /signup from a bookmark): go straight in.
+  useEffect(() => {
+    if (status === 'signed_in' && me) {
+      router.replace(me.onboardingComplete ? '/matches' : '/onboarding');
+    }
+  }, [status, me, router]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -24,10 +34,14 @@ export default function SignupPage() {
 
     setSubmitting(true);
     try {
-      await api.post('/auth/otp/request', { phone });
+      const { error: otpError } = await getSupabase().auth.signInWithOtp({ phone });
+      if (otpError) {
+        setError(describeAuthError(otpError, 'Could not send code. Please try again.'));
+        return;
+      }
       router.push(`/signup/verify?phone=${encodeURIComponent(phone)}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not send code. Please try again.');
+      setError(describeAuthError(err, 'Could not send code. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -56,7 +70,11 @@ export default function SignupPage() {
             placeholder="+263771234567"
             className="w-full rounded-[12px] border border-hairline px-[14px] py-[12px] text-[17px] tracking-[0.02em] text-ink focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
           />
-          {error && <p className="text-[13px] text-danger">{error}</p>}
+          {error && (
+            <p role="alert" className="text-[13px] text-danger">
+              {error}
+            </p>
+          )}
           <button
             type="submit"
             disabled={submitting}
