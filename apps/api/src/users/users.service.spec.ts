@@ -226,4 +226,53 @@ describe('UsersService', () => {
     await expect(service.signIn(other)).rejects.toBeInstanceOf(ConflictException);
     expect(rows[0].authUserId).toBe(identity.authUserId);
   });
+
+  it('does not reopen with a code verified in the same second as the closure', async () => {
+    const closedAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 30_000 + 800); // xx:xx:xx.800
+    const { prisma, rows } = fakePrisma([
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: closedAt, status: 'DEACTIVATED' },
+    ]);
+    const service = new UsersService(prisma, config());
+    // Supabase reports whole seconds: this code may have been entered at .100, before the closure.
+    const sameSecond = { ...identity, authenticatedAtMs: closedAt.getTime() - 800 };
+    await expect(service.signIn(sameSecond)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(rows[0].deletedAt).not.toBeNull();
+    const nextSecond = { ...identity, authenticatedAtMs: closedAt.getTime() - 800 + 1000 };
+    await expect(service.signIn(nextSecond)).resolves.toMatchObject({ isNewUser: false });
+    expect(rows[0].deletedAt).toBeNull();
+  });
+
+  it('re-reads instead of returning a stale answer when a lookup meets an invalidation', async () => {
+    const { prisma, rows, user } = fakePrisma([
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: new Date(Date.now() - 60_000), status: 'DEACTIVATED' },
+    ]);
+    const service = new UsersService(prisma, config());
+    const find = (where: any) => rows.find((u) => Object.entries(where).every(([k, v]) => (u as any)[k] === v)) ?? null;
+    let releaseLookup!: () => void;
+    const lookupGate = new Promise<void>((resolve) => (releaseLookup = resolve));
+    let releaseSignIn!: () => void;
+    const signInGate = new Promise<void>((resolve) => (releaseSignIn = resolve));
+    let lookupStarted!: () => void;
+    const lookupRead = new Promise<void>((resolve) => (lookupStarted = resolve));
+    user.findUniqueOrThrow.mockImplementationOnce(async ({ where }: any) => {
+      await signInGate; // the sign-in has reopened the account and is about to publish
+      return find(where)!;
+    });
+    const signIn = service.signIn(identity);
+    await new Promise((r) => setImmediate(r));
+    expect(rows[0].deletedAt).toBeNull(); // reopened in the database
+    user.findUnique.mockImplementationOnce(async ({ where }: any) => {
+      const snapshot = { ...find(where)! }; // 1. a request's lookup reads it while active...
+      lookupStarted();
+      await lookupGate; // ...and pauses
+      return snapshot;
+    });
+    const lookup = service.resolveForRequest(identity);
+    await lookupRead;
+    await service.deactivate('user-0'); // 2. closed again
+    releaseSignIn(); // the sign-in finishes: it sees the closure and invalidates
+    await signIn;
+    releaseLookup(); // 3. the paused lookup resumes and must not answer "active"
+    expect(await lookup).toBeNull();
+  });
 });

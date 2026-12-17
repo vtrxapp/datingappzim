@@ -94,14 +94,15 @@ export class UsersService {
   /**
    * Reopening needs proof of a code entered recently AND after the account was
    * closed: a session verified before the closure must not undo it. Supabase
-   * records the sign-in time in whole seconds, so the closure time is compared
-   * at that precision (a code entered in the same second counts as after).
+   * records the sign-in time in whole seconds, so the code must fall in a later
+   * second than the closure (one entered in that same second could be from just
+   * before it, so it doesn't count; the person simply requests another code).
    */
   private mayReopen(identity: VerifiedIdentity, deletedAt: Date): boolean {
     const authAtMs = identity.authenticatedAtMs;
     if (authAtMs === null) return false;
     if (Date.now() - authAtMs > REACTIVATION_MAX_AUTH_AGE_MS) return false;
-    return authAtMs >= Math.floor(deletedAt.getTime() / 1000) * 1000;
+    return Math.floor(authAtMs / 1000) > Math.floor(deletedAt.getTime() / 1000);
   }
 
   /**
@@ -138,8 +139,11 @@ export class UsersService {
     // overwrite its fresher answer with what we read before it happened.
     const current = this.resolved.get(identity.authUserId);
     if (current && current.version > startedAtVersion) {
-      // Invalidated meanwhile: answer from what we read, but don't cache it.
-      return current.expiresAtMs > Date.now() ? current.user : result;
+      if (current.expiresAtMs > Date.now()) return current.user;
+      // Invalidated while we were reading (e.g. the account was closed): what we
+      // read may be stale, so read again. Not cached; the next request caches.
+      const { user: fresh } = await this.linkOrCreate(identity);
+      return fresh.deletedAt ? null : { id: fresh.id, role: fresh.role as UserRole };
     }
     this.cacheResolution(identity.authUserId, result);
     return result;
