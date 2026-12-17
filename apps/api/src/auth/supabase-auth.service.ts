@@ -107,7 +107,11 @@ export class SupabaseAuthService {
     try {
       result = await this.auth.getClaims(token);
     } catch (error) {
-      // Non-auth errors (e.g. a malformed token that can't be decoded) are the caller's fault.
+      if (isAuthRetryableFetchError(error)) {
+        this.logger.warn(`Supabase Auth unavailable while verifying a token: ${(error as Error).message}`);
+        throw new ServiceUnavailableException('Sign-in service is temporarily unavailable. Please try again.');
+      }
+      // Other thrown errors (e.g. a malformed token that can't be decoded) are the caller's fault.
       this.logger.debug(`Token verification threw: ${(error as Error).message}`);
       throw new UnauthorizedException('Invalid or expired session');
     }

@@ -35,6 +35,12 @@ function fakePrisma(seed: Partial<User>[] = []) {
       rows.push(row);
       return row;
     }),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const hits = rows.filter(matches(where));
+      hits.forEach((row) => Object.assign(row, data));
+      return { count: hits.length };
+    }),
+    findUniqueOrThrow: jest.fn(async ({ where }: any) => rows.find(matches(where))!),
     update: jest.fn(async ({ where, data }: any) => {
       const row = rows.find(matches(where))!;
       Object.assign(row, data);
@@ -161,5 +167,19 @@ describe('UsersService', () => {
     release();
     await inFlight;
     expect(await service.resolveForRequest(identity)).toBeNull();
+  });
+
+  it('does not undo a closure that lands between reading and reopening the account', async () => {
+    const firstClosure = new Date('2026-01-01');
+    const { prisma, rows, user } = fakePrisma([
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: firstClosure, status: 'DEACTIVATED' },
+    ]);
+    const service = new UsersService(prisma, config());
+    user.updateMany.mockImplementationOnce(async (args: any) => {
+      rows[0].deletedAt = new Date('2026-02-01'); // a moderator closes it again first
+      return { count: rows.filter((u) => u.id === args.where.id && u.deletedAt === args.where.deletedAt).length };
+    });
+    await expect(service.signIn(identity)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(rows[0].deletedAt).not.toBeNull();
   });
 });

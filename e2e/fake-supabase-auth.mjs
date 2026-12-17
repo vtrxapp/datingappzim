@@ -19,6 +19,7 @@ export function startFakeSupabaseAuth({ port, code = '123456' }) {
     usersByPhone: new Map(), // phone(no +) -> user
     refreshTokens: new Map(), // token -> { userId, authTime }
     lastOtpAt: new Map(),
+    otpRequested: new Set(), // phones a code was actually sent to
     calls: [],
   };
 
@@ -117,11 +118,16 @@ export function startFakeSupabaseAuth({ port, code = '123456' }) {
           return fail(429, 'over_sms_send_rate_limit', 'For security purposes, you can only request this after 60 seconds.');
         }
         state.lastOtpAt.set(phone, Date.now());
+        state.otpRequested.add(phone);
         return send(200, {});
       }
       case '/auth/v1/verify': {
         const phone = String(body.phone ?? '').replace(/^\+/, '');
-        if (body.token !== code) return fail(403, 'otp_expired', 'Token has expired or is invalid');
+        // Like real Supabase: no code was ever sent to this phone, so nothing can match.
+        if (!state.otpRequested.has(phone) || body.token !== code) {
+          return fail(403, 'otp_expired', 'Token has expired or is invalid');
+        }
+        state.otpRequested.delete(phone); // a code works once
         let user = state.usersByPhone.get(phone);
         if (!user) {
           const now = new Date().toISOString();

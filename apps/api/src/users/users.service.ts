@@ -58,10 +58,19 @@ export class UsersService {
           message: 'This account is closed. Sign in again with a new code to reopen it.',
         });
       }
-      const reactivated = await this.prisma.user.update({
-        where: { id: user.id },
+      // Only reopen the closure we just read: if it was closed again since (e.g. by
+      // a moderator), that newer closure wins and this sign-in is refused.
+      const { count } = await this.prisma.user.updateMany({
+        where: { id: user.id, deletedAt: user.deletedAt },
         data: { deletedAt: null, status: UserStatus.ACTIVE, phoneVerifiedAt: new Date() },
       });
+      if (count === 0) {
+        throw new UnauthorizedException({
+          code: 'ACCOUNT_INACTIVE',
+          message: 'This account was closed. Please contact support.',
+        });
+      }
+      const reactivated = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
       this.cacheResolution(identity.authUserId, { id: reactivated.id, role: reactivated.role as UserRole });
       return { user: reactivated, isNewUser: false };
     }

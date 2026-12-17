@@ -35,16 +35,18 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
  * surfaces as "unavailable", never as a sign-out. Only a definite rejection of
  * the session (e.g. a revoked refresh token) returns null.
  */
+export function isTransientAuthError(error: unknown): boolean {
+  if (isAuthRetryableFetchError(error)) return true;
+  const status = (error as { status?: number } | null)?.status;
+  return typeof status === 'number' && (status >= 500 || status === 429);
+}
+
 async function getAccessToken(forceRefresh = false): Promise<string | null> {
   const auth = getSupabase().auth;
   const { data, error } = forceRefresh ? await auth.refreshSession() : await auth.getSession();
   if (error) {
-    if (isAuthRetryableFetchError(error)) {
+    if (isTransientAuthError(error)) {
       throw new ApiError(UNREACHABLE_MESSAGE, 0);
-    }
-    const status = (error as { status?: number }).status;
-    if (typeof status === 'number' && (status >= 500 || status === 429)) {
-      throw new ApiError('Sign-in service is busy. Please try again in a moment.', 503);
     }
     return null;
   }

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { MeDto, SessionStartedDto } from 'shared';
-import { api, ApiError, setUnauthorizedHandler } from './api-client';
+import { api, ApiError, isTransientAuthError, setUnauthorizedHandler } from './api-client';
 import { getSupabase, isSupabaseConfigured } from './supabase';
 
 /**
@@ -168,9 +168,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [load, markSignedOut]);
 
   const retry = useCallback(() => {
+    const gen = generation.current;
     void getSupabase()
       .auth.getSession()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        // A logout or another sign-in happened meanwhile: it already set the state
+        // (and the logout reason), so this stale check must not overwrite it.
+        if (gen !== generation.current) return;
+        if (error && isTransientAuthError(error)) {
+          // Supabase couldn't refresh the session right now. That is not a sign-out.
+          setReconnecting(false);
+          setStatus('unavailable');
+          return;
+        }
         if (!data.session) {
           markSignedOut();
           return;
