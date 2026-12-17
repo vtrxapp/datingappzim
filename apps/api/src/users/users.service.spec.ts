@@ -1,0 +1,119 @@
+import { UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma, User } from '@prisma/client';
+import { UsersService } from './users.service';
+import type { PrismaService } from '../prisma/prisma.service';
+
+/** A tiny in-memory stand-in for prisma.user with the unique constraints that matter here. */
+function fakePrisma(seed: Partial<User>[] = []) {
+  const rows: User[] = seed.map((u, i) => ({
+    id: `user-${i}`,
+    phone: '',
+    authUserId: null,
+    phoneVerifiedAt: null,
+    role: 'USER',
+    status: 'ACTIVE',
+    onboardingComplete: false,
+    lastActiveAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    deletedAt: null,
+    ...u,
+  })) as User[];
+  const matches = (where: any) => (u: User) =>
+    where.OR
+      ? where.OR.some((w: any) => matches(w)(u))
+      : Object.entries(where).every(([k, v]) => (u as any)[k] === v);
+  const user = {
+    findUnique: jest.fn(async ({ where }: any) => rows.find(matches(where)) ?? null),
+    findFirst: jest.fn(async ({ where }: any) => rows.find(matches(where)) ?? null),
+    create: jest.fn(async ({ data }: any) => {
+      if (rows.some((u) => u.phone === data.phone || (data.authUserId && u.authUserId === data.authUserId))) {
+        throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'x' });
+      }
+      const row = { ...rows[0], id: `user-${rows.length}`, authUserId: null, deletedAt: null, onboardingComplete: false, role: 'USER', ...data } as User;
+      rows.push(row);
+      return row;
+    }),
+    update: jest.fn(async ({ where, data }: any) => {
+      const row = rows.find(matches(where))!;
+      Object.assign(row, data);
+      return row;
+    }),
+  };
+  return { prisma: { user } as unknown as PrismaService, rows, user };
+}
+
+const config = (adminPhone: string | null = null) => ({ get: () => adminPhone }) as unknown as ConfigService;
+const identity = { authUserId: '11111111-1111-1111-1111-111111111111', phone: '+263771234567' };
+
+describe('UsersService', () => {
+  it('creates a new user on first sign-in', async () => {
+    const { prisma, rows } = fakePrisma();
+    const result = await new UsersService(prisma, config()).signIn(identity);
+    expect(result.isNewUser).toBe(true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ phone: identity.phone, authUserId: identity.authUserId, role: 'USER' });
+  });
+
+  it('links an account created before Supabase Auth by phone, keeping its data', async () => {
+    const { prisma, rows } = fakePrisma([{ phone: identity.phone, onboardingComplete: true }]);
+    const result = await new UsersService(prisma, config()).signIn(identity);
+    expect(result.isNewUser).toBe(false);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'user-0', authUserId: identity.authUserId, onboardingComplete: true });
+  });
+
+  it('grants ADMIN to the bootstrap phone', async () => {
+    const { prisma, rows } = fakePrisma();
+    await new UsersService(prisma, config(identity.phone)).signIn(identity);
+    expect(rows[0].role).toBe('ADMIN');
+  });
+
+  it('survives two first requests racing to create the same user', async () => {
+    const { prisma, rows, user } = fakePrisma();
+    // Simulate the other request winning between our lookups and our insert.
+    user.create.mockImplementationOnce(async () => {
+      rows.push({ ...({} as User), id: 'winner', phone: identity.phone, authUserId: identity.authUserId, deletedAt: null, role: 'USER' } as User);
+      throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'x' });
+    });
+    const resolved = await new UsersService(prisma, config()).resolveForRequest(identity);
+    expect(resolved).toEqual({ id: 'winner', role: 'USER' });
+    expect(rows).toHaveLength(1);
+  });
+
+  it('rejects a session without a phone number', async () => {
+    const { prisma } = fakePrisma();
+    await expect(new UsersService(prisma, config()).signIn({ ...identity, phone: null })).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
+  it('resolves deactivated accounts to null, and stops resolving right after deactivation', async () => {
+    const { prisma } = fakePrisma([{ phone: identity.phone, authUserId: identity.authUserId }]);
+    const service = new UsersService(prisma, config());
+    expect(await service.resolveForRequest(identity)).toEqual({ id: 'user-0', role: 'USER' });
+    await service.deactivate('user-0');
+    expect(await service.resolveForRequest(identity)).toBeNull();
+  });
+
+  it('reactivates a closed account only through an explicit sign-in', async () => {
+    const { prisma, rows } = fakePrisma([
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: new Date(), status: 'DEACTIVATED' },
+    ]);
+    const service = new UsersService(prisma, config());
+    expect(await service.resolveForRequest(identity)).toBeNull();
+    const result = await service.signIn(identity);
+    expect(result.user.deletedAt).toBeNull();
+    expect(rows[0].status).toBe('ACTIVE');
+    expect(await service.resolveForRequest(identity)).toEqual({ id: 'user-0', role: 'USER' });
+  });
+
+  it('reuses a resolved user instead of querying on every request', async () => {
+    const { prisma, user } = fakePrisma([{ phone: identity.phone, authUserId: identity.authUserId }]);
+    const service = new UsersService(prisma, config());
+    await service.resolveForRequest(identity);
+    await service.resolveForRequest(identity);
+    expect(user.findUnique).toHaveBeenCalledTimes(1);
+  });
+});
