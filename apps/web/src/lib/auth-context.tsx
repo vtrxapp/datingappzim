@@ -65,6 +65,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // yet, so a retry after "unavailable" finishes that handshake rather than
   // falling back to a plain read.
   const pendingHandshakeFor = useRef<string | null>(null);
+  // Read by the auth event listener, which is registered once.
+  const statusRef = useRef(status);
+  statusRef.current = status;
 
   const markSignedOut = useCallback((by: 'logout' | 'session_ended' = 'session_ended') => {
     generation.current += 1;
@@ -140,33 +143,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [markSignedOut],
   );
 
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-    const {
-      data: { subscription },
-    } = getSupabase().auth.onAuthStateChange((event, session) => {
-      // Supabase warns against awaiting its own calls inside this callback, so
-      // defer the work to the next tick.
-      setTimeout(() => {
-        if (event === 'INITIAL_SESSION') {
-          if (session) void load(session, 'me');
-          else markSignedOut();
-        } else if (event === 'SIGNED_OUT') {
-          // Another tab logged out, or Supabase rejected the refresh token. (Our
-          // own logout already marked us signed out; don't overwrite its reason.)
-          if (authUserId.current !== null) markSignedOut();
-        } else if (event === 'SIGNED_IN' && session && session.user.id !== authUserId.current) {
-          // Signed in from another tab (this tab's own sign-in already called
-          // startSession). Supabase also re-emits SIGNED_IN on reload and refocus,
-          // so this must never be the reactivating handshake: a plain read only.
-          void load(session, 'me');
-        }
-        // TOKEN_REFRESHED / USER_UPDATED: same user, nothing to reload.
-      }, 0);
-    });
-    return () => subscription.unsubscribe();
-  }, [load, markSignedOut]);
-
   const retry = useCallback(() => {
     const gen = generation.current;
     void getSupabase()
@@ -189,6 +165,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void load(data.session, mode);
       });
   }, [load, markSignedOut]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const {
+      data: { subscription },
+    } = getSupabase().auth.onAuthStateChange((event, session) => {
+      // Supabase warns against awaiting its own calls inside this callback, so
+      // defer the work to the next tick.
+      setTimeout(() => {
+        if (event === 'INITIAL_SESSION') {
+          if (session) void load(session, 'me');
+          // No session can also mean the stored one couldn't be refreshed because
+          // Supabase was unreachable. retry() asks again and tells the two apart:
+          // "unavailable" for an outage, signed out only when there is no session.
+          else retry();
+        } else if (event === 'SIGNED_OUT') {
+          // Another tab logged out, or Supabase rejected the refresh token. (Our
+          // own logout already marked us signed out; don't overwrite its reason.)
+          if (authUserId.current !== null) markSignedOut();
+        } else if (event === 'SIGNED_IN' && session && session.user.id !== authUserId.current) {
+          // Signed in from another tab (this tab's own sign-in already called
+          // startSession). Supabase also re-emits SIGNED_IN on reload and refocus,
+          // so this must never be the reactivating handshake: a plain read only.
+          void load(session, 'me');
+        } else if (
+          (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') &&
+          session &&
+          statusRef.current === 'unavailable'
+        ) {
+          // Supabase is reachable again (a background refresh just succeeded) while
+          // we're showing "Can't reach Tariro": pick up where we left off.
+          void load(session, pendingHandshakeFor.current === session.user.id ? 'startSession' : 'me');
+        }
+        // Otherwise TOKEN_REFRESHED / USER_UPDATED: same user, nothing to reload.
+      }, 0);
+    });
+    return () => subscription.unsubscribe();
+  }, [load, markSignedOut, retry]);
 
   // Any page's request got a 401: re-check the account (this signs out if the
   // session is no longer valid or the account was deactivated).

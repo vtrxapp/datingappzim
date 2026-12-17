@@ -20,10 +20,16 @@ function fakePrisma(seed: Partial<User>[] = []) {
     deletedAt: null,
     ...u,
   })) as User[];
-  const matches = (where: any) => (u: User) =>
-    where.OR
-      ? where.OR.some((w: any) => matches(w)(u))
-      : Object.entries(where).every(([k, v]) => (u as any)[k] === v);
+  const matches =
+    (where: any) =>
+    (u: User): boolean =>
+      Object.entries(where).every(([k, v]) =>
+        k === 'OR'
+          ? (v as any[]).some((w) => matches(w)(u))
+          : v instanceof Date
+            ? (u as any)[k] instanceof Date && (u as any)[k].getTime() === v.getTime()
+            : (u as any)[k] === v,
+      );
   const user = {
     findUnique: jest.fn(async ({ where }: any) => rows.find(matches(where)) ?? null),
     findFirst: jest.fn(async ({ where }: any) => rows.find(matches(where)) ?? null),
@@ -109,7 +115,7 @@ describe('UsersService', () => {
 
   it('reactivates a closed account only through an explicit sign-in', async () => {
     const { prisma, rows } = fakePrisma([
-      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: new Date(), status: 'DEACTIVATED' },
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: new Date(Date.now() - 60_000), status: 'DEACTIVATED' },
     ]);
     const service = new UsersService(prisma, config());
     expect(await service.resolveForRequest(identity)).toBeNull();
@@ -181,5 +187,43 @@ describe('UsersService', () => {
     });
     await expect(service.signIn(identity)).rejects.toBeInstanceOf(UnauthorizedException);
     expect(rows[0].deletedAt).not.toBeNull();
+  });
+
+  it('does not reopen a closed account with a code entered before it was closed', async () => {
+    const { prisma, rows } = fakePrisma([
+      { phone: identity.phone, authUserId: identity.authUserId, deletedAt: new Date(Date.now() - 60_000), status: 'DEACTIVATED' },
+    ]);
+    const service = new UsersService(prisma, config());
+    // Verified 5 minutes ago (within the 10-minute window), but the closure came after.
+    const codeBeforeClosure = { ...identity, authenticatedAtMs: Date.now() - 5 * 60_000 };
+    await expect(service.signIn(codeBeforeClosure)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(rows[0].deletedAt).not.toBeNull();
+  });
+
+  it('refuses a sign-in whose account is closed while it is in progress', async () => {
+    const { prisma, rows, user } = fakePrisma([{ phone: identity.phone, authUserId: identity.authUserId }]);
+    const service = new UsersService(prisma, config());
+    const activeSnapshot = { ...rows[0] };
+    user.findUnique.mockImplementationOnce(async () => {
+      // The sign-in read the account while active; it is closed before the sign-in finishes.
+      await service.deactivate('user-0');
+      return activeSnapshot;
+    });
+    await expect(service.signIn(identity)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(await service.resolveForRequest(identity)).toBeNull();
+  });
+
+  it('lets only the first of two sign-ins racing to link the same account win', async () => {
+    const { prisma, rows, user } = fakePrisma([{ phone: identity.phone }]);
+    const service = new UsersService(prisma, config());
+    const other = { ...identity, authUserId: '22222222-2222-2222-2222-222222222222' };
+    const unlinkedSnapshot = { ...rows[0] };
+    // Both read the account while it was still unlinked.
+    user.findUnique.mockImplementation(async ({ where }: any) =>
+      where.authUserId ? (rows.find((u) => u.authUserId === where.authUserId) ?? null) : unlinkedSnapshot,
+    );
+    await service.signIn(identity);
+    await expect(service.signIn(other)).rejects.toBeInstanceOf(ConflictException);
+    expect(rows[0].authUserId).toBe(identity.authUserId);
   });
 });

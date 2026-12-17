@@ -53,12 +53,24 @@ async function getAccessToken(forceRefresh = false): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
-async function send(path: string, init: RequestInit | undefined, token: string | null): Promise<Response> {
+interface ApiResponse {
+  status: number;
+  ok: boolean;
+  /** Parsed JSON body; undefined when empty, null when it wasn't JSON. */
+  body: unknown;
+}
+
+/**
+ * One request, including reading its body: the timeout covers the whole
+ * exchange, so a response whose body stalls still ends in "unreachable"
+ * instead of hanging the screen that waits for it.
+ */
+async function send(path: string, init: RequestInit | undefined, token: string | null): Promise<ApiResponse> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     // Always same-origin: next.config.js rewrites /api/* to the real API.
-    return await fetch(`/api${path}`, {
+    const res = await fetch(`/api${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
@@ -67,8 +79,18 @@ async function send(path: string, init: RequestInit | undefined, token: string |
         ...init?.headers,
       },
     });
+    const text = res.status === 204 ? '' : await res.text();
+    let body: unknown;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+    }
+    return { status: res.status, ok: res.ok, body };
   } catch {
-    // Network failure or our own timeout: the server gave no answer at all.
+    // Network failure or our own timeout: the server gave no (complete) answer.
     throw new ApiError(UNREACHABLE_MESSAGE, 0);
   } finally {
     clearTimeout(timer);
@@ -98,7 +120,7 @@ async function request<T>(path: string, init?: RequestInit, options?: RequestOpt
   }
 
   if (!res.ok) {
-    const body = await res.json().catch(() => null);
+    const body = res.body as { message?: string | string[] } | null | undefined;
     const message =
       res.status === 502 || res.status === 503 || res.status === 504
         ? 'Tariro is waking up. Please try again in a moment.'
@@ -106,10 +128,12 @@ async function request<T>(path: string, init?: RequestInit, options?: RequestOpt
     throw new ApiError(Array.isArray(message) ? message.join(', ') : message, res.status);
   }
 
-  if (res.status === 204) {
-    return undefined as T;
+  if (res.body === null) {
+    // A success status with a body that isn't JSON (e.g. a proxy's HTML page):
+    // not a real answer from the API.
+    throw new ApiError(UNREACHABLE_MESSAGE, 0);
   }
-  return res.json() as Promise<T>;
+  return res.body as T;
 }
 
 export const api = {

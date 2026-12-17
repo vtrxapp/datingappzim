@@ -48,11 +48,11 @@ export class UsersService {
    * the "never hard-delete on account closure" rule.
    */
   async signIn(identity: VerifiedIdentity): Promise<{ user: User; isNewUser: boolean }> {
+    const startedAtVersion = this.resolvedVersion;
     const { user, isNewUser } = await this.linkOrCreate(identity);
 
     if (user.deletedAt) {
-      const authAgeMs = identity.authenticatedAtMs === null ? Infinity : Date.now() - identity.authenticatedAtMs;
-      if (authAgeMs > REACTIVATION_MAX_AUTH_AGE_MS) {
+      if (!this.mayReopen(identity, user.deletedAt)) {
         throw new UnauthorizedException({
           code: 'ACCOUNT_INACTIVE',
           message: 'This account is closed. Sign in again with a new code to reopen it.',
@@ -71,14 +71,51 @@ export class UsersService {
         });
       }
       const reactivated = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-      this.cacheResolution(identity.authUserId, { id: reactivated.id, role: reactivated.role as UserRole });
+      this.publishSignIn(identity.authUserId, { id: reactivated.id, role: reactivated.role as UserRole }, startedAtVersion);
       return { user: reactivated, isNewUser: false };
     }
     if (!isNewUser) {
-      await this.prisma.user.update({ where: { id: user.id }, data: { phoneVerifiedAt: new Date() } });
+      // Only while still open: an account closed since we read it stays closed.
+      const { count } = await this.prisma.user.updateMany({
+        where: { id: user.id, deletedAt: null },
+        data: { phoneVerifiedAt: new Date() },
+      });
+      if (count === 0) {
+        throw new UnauthorizedException({
+          code: 'ACCOUNT_INACTIVE',
+          message: 'This account was closed. Sign in again with a new code to reopen it.',
+        });
+      }
     }
-    this.cacheResolution(identity.authUserId, { id: user.id, role: user.role as UserRole });
+    this.publishSignIn(identity.authUserId, { id: user.id, role: user.role as UserRole }, startedAtVersion);
     return { user, isNewUser };
+  }
+
+  /**
+   * Reopening needs proof of a code entered recently AND after the account was
+   * closed: a session verified before the closure must not undo it. Supabase
+   * records the sign-in time in whole seconds, so the closure time is compared
+   * at that precision (a code entered in the same second counts as after).
+   */
+  private mayReopen(identity: VerifiedIdentity, deletedAt: Date): boolean {
+    const authAtMs = identity.authenticatedAtMs;
+    if (authAtMs === null) return false;
+    if (Date.now() - authAtMs > REACTIVATION_MAX_AUTH_AGE_MS) return false;
+    return authAtMs >= Math.floor(deletedAt.getTime() / 1000) * 1000;
+  }
+
+  /**
+   * Records a sign-in's "active" answer, unless something else (a closure, or a
+   * lookup that saw one) was recorded while the sign-in was in progress. Then
+   * the entry is dropped instead, so the next request reads the database.
+   */
+  private publishSignIn(authUserId: string, user: ResolvedUser, startedAtVersion: number): void {
+    const current = this.resolved.get(authUserId);
+    if (current && current.version > startedAtVersion) {
+      this.invalidateResolution(authUserId);
+      return;
+    }
+    this.cacheResolution(authUserId, user);
   }
 
   /**
@@ -101,10 +138,17 @@ export class UsersService {
     // overwrite its fresher answer with what we read before it happened.
     const current = this.resolved.get(identity.authUserId);
     if (current && current.version > startedAtVersion) {
-      return current.user;
+      // Invalidated meanwhile: answer from what we read, but don't cache it.
+      return current.expiresAtMs > Date.now() ? current.user : result;
     }
     this.cacheResolution(identity.authUserId, result);
     return result;
+  }
+
+  /** Forces the next request to re-read the user, and stops lookups already in flight from caching. */
+  private invalidateResolution(authUserId: string): void {
+    this.resolved.delete(authUserId);
+    this.resolved.set(authUserId, { user: null, expiresAtMs: 0, version: ++this.resolvedVersion });
   }
 
   private cacheResolution(authUserId: string, user: ResolvedUser | null): void {
@@ -176,10 +220,19 @@ export class UsersService {
       });
     }
     const promoteToAdmin = this.isBootstrapAdminPhone(user.phone) && user.role !== UserRole.ADMIN;
-    return this.prisma.user.update({
-      where: { id: user.id },
+    // Link only if still unlinked (or already ours): of two sign-ins racing for
+    // the same row, the first one wins and the other gets the conflict below.
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, OR: [{ authUserId: null }, { authUserId }] },
       data: { authUserId, ...(promoteToAdmin ? { role: UserRole.ADMIN } : {}) },
     });
+    if (count === 0) {
+      throw new ConflictException({
+        code: 'PHONE_LINKED_ELSEWHERE',
+        message: 'This phone number is already linked to another Tariro sign-in. Please contact support.',
+      });
+    }
+    return this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
   }
 
   private isBootstrapAdminPhone(phone: string): boolean {

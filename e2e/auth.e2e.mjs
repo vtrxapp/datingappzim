@@ -30,6 +30,17 @@ if (!DATABASE_URL) {
 }
 
 const children = [];
+/** Stops the API and web servers. Also runs when the script dies early (failed start-up, browser launch). */
+function stopChildren() {
+  for (const child of children.splice(0)) {
+    try {
+      process.kill(-child.pid); // the whole process group (npm -> next)
+    } catch {}
+  }
+}
+process.on('exit', stopChildren);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
+
 function run(cmd, args, env) {
   const child = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let output = '';
@@ -221,8 +232,9 @@ await test('API cold start: shows "Waking up", stays signed in, then continues',
   await page.goto(`${WEB}/matches`);
   await page.getByText('Waking up Tariro').waitFor();
   assert.ok(!page.url().includes('/signup'), 'never bounced to /signup');
-  await page.waitForURL(/\/matches/);
-  await page.getByText('Waking up Tariro').waitFor({ state: 'detached' });
+  // Recovered into the real page, not the "Can't reach" screen (which also hides "Waking up").
+  await page.getByRole('heading', { name: "Today's introductions" }).waitFor();
+  assert.ok(page.url().endsWith('/matches'), `still on /matches, got ${page.url()}`);
   await ctx.close();
 });
 
@@ -240,6 +252,32 @@ await test('API unreachable for good: "Try again" screen, never /signup; recover
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.locator('nav, main').first().waitFor();
   await page.getByText("Can't reach Tariro right now").waitFor({ state: 'detached' });
+  await ctx.close();
+});
+
+await test('reopening with an expired session while Supabase is down: "Try again", not signed out', async () => {
+  const { ctx, page } = await newPage();
+  const phone = newPhone();
+  await signIn(page, phone);
+  await page.waitForURL(/\/onboarding/);
+  await completeOnboarding(phone);
+  // The stored access token has expired, so opening the app must refresh it,
+  // and Supabase can't be reached to do that.
+  await page.evaluate(() => {
+    const stored = JSON.parse(localStorage.getItem('tariro-auth'));
+    stored.expires_at = Math.floor(Date.now() / 1000) - 60;
+    localStorage.setItem('tariro-auth', JSON.stringify(stored));
+  });
+  await control({ set: { down: true } });
+  await page.goto(`${WEB}/matches`);
+  await page.getByText("Can't reach Tariro right now").waitFor();
+  assert.ok(page.url().endsWith('/matches'), `still on /matches, got ${page.url()}`);
+  assert.notEqual(await page.evaluate(() => localStorage.getItem('tariro-auth')), null, 'session kept');
+  await control({ set: { down: false } });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  // Supabase's client may still be backing off from the failed refresh; its next
+  // successful background refresh (up to ~a minute) brings the app back by itself.
+  await page.getByRole('heading', { name: "Today's introductions" }).waitFor({ timeout: 120_000 });
   await ctx.close();
 });
 
@@ -339,11 +377,7 @@ await test('deactivated account is signed out; signing in again reactivates it',
 
 await browser.close();
 await db.$disconnect();
-for (const child of children) {
-  try {
-    process.kill(-child.pid); // the whole process group (npm -> next)
-  } catch {}
-}
+stopChildren();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length} passed, ${failed.length} failed`);
 if (failed.length) {
