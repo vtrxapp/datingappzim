@@ -30,7 +30,7 @@ function run(cmd, args, env) {
   children.push(child);
   return child;
 }
-async function waitFor(url, label) {
+async function waitFor(url, label, child) {
   for (let i = 0; i < 120; i++) {
     try {
       const res = await fetch(url);
@@ -38,7 +38,7 @@ async function waitFor(url, label) {
     } catch {}
     await sleep(500);
   }
-  throw new Error(`${label} did not start (${url})`);
+  throw new Error(`${label} did not start (${url})\n${child?.output().slice(-3000) ?? ''}`);
 }
 
 const { state: supabase } = await startFakeSupabaseAuth({ port: SUPABASE_PORT, code: CODE });
@@ -60,7 +60,7 @@ run('npm', ['run', 'start', '--workspace', 'apps/web'], {
   API_PROXY_ORIGIN: `http://localhost:${API_PORT}`,
 });
 
-await waitFor(`http://localhost:${API_PORT}/api/health`, 'API');
+await waitFor(`http://localhost:${API_PORT}/api/health`, 'API', api);
 await waitFor(WEB, 'web app');
 
 const browser = await chromium.launch();
