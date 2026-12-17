@@ -19,7 +19,7 @@ function VerifyForm() {
   const [resendCooldown, setResendCooldown] = useState(0);
   const cooldownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const router = useRouter();
-  const { status, me } = useAuth();
+  const { status, me, startSession } = useAuth();
 
   // Once Supabase has verified the code, AuthProvider runs the sign-in handshake
   // with our API (retrying through a cold start). Route as soon as it's done.
@@ -53,12 +53,13 @@ function VerifyForm() {
     setError(null);
     setSubmitting(true);
     try {
-      const { error: verifyError } = await getSupabase().auth.verifyOtp({ phone, token: code, type: 'sms' });
-      if (verifyError) {
+      const { data, error: verifyError } = await getSupabase().auth.verifyOtp({ phone, token: code, type: 'sms' });
+      if (verifyError || !data.session) {
         setError(describeAuthError(verifyError, 'Could not verify that code.'));
         return;
       }
       setVerified(true);
+      startSession(data.session);
     } catch (err) {
       setError(describeAuthError(err, 'Could not verify that code.'));
     } finally {

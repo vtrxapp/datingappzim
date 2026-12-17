@@ -27,7 +27,14 @@ interface AuthState {
   refresh: () => Promise<void>;
   /** Retry after `unavailable`. */
   retry: () => void;
+  /**
+   * Call right after a successful OTP verification with the session it returned.
+   * The only path to POST /auth/session, which may reactivate a closed account.
+   */
+  startSession: (session: Session) => void;
   logout: () => Promise<void>;
+  /** Why the last sign-out happened: an explicit logout lands on the welcome page. */
+  signedOutBy: 'logout' | 'session_ended' | null;
 }
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
@@ -48,17 +55,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>(isSupabaseConfigured ? 'loading' : 'misconfigured');
   const [me, setMe] = useState<MeDto | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [signedOutBy, setSignedOutBy] = useState<'logout' | 'session_ended' | null>(null);
 
   // Every load gets a generation number; results from a superseded load (a newer
   // sign-in, a sign-out, another tab) are dropped instead of overwriting state.
   const generation = useRef(0);
   const authUserId = useRef<string | null>(null);
 
-  const markSignedOut = useCallback(() => {
+  const markSignedOut = useCallback((by: 'logout' | 'session_ended' = 'session_ended') => {
     generation.current += 1;
     authUserId.current = null;
     setMe(null);
     setReconnecting(false);
+    setSignedOutBy(by);
     setStatus('signed_out');
   }, []);
 
@@ -72,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (session: Session, mode: 'startSession' | 'me') => {
       const gen = ++generation.current;
       authUserId.current = session.user.id;
+      setSignedOutBy(null);
       setStatus((s) => (s === 'signed_in' ? s : 'loading'));
       setReconnecting(false);
 
@@ -127,12 +137,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (session) void load(session, 'me');
           else markSignedOut();
         } else if (event === 'SIGNED_OUT') {
-          // Here, in another tab, or Supabase rejected the refresh token.
-          markSignedOut();
+          // Another tab logged out, or Supabase rejected the refresh token. (Our
+          // own logout already marked us signed out; don't overwrite its reason.)
+          if (authUserId.current !== null) markSignedOut();
         } else if (event === 'SIGNED_IN' && session && session.user.id !== authUserId.current) {
-          // A fresh sign-in, here or in another tab. Supabase also re-emits
-          // SIGNED_IN for the same user when a tab regains focus; those are ignored.
-          void load(session, 'startSession');
+          // Signed in from another tab (this tab's own sign-in already called
+          // startSession). Supabase also re-emits SIGNED_IN on reload and refocus,
+          // so this must never be the reactivating handshake: a plain read only.
+          void load(session, 'me');
         }
         // TOKEN_REFRESHED / USER_UPDATED: same user, nothing to reload.
       }, 0);
@@ -178,18 +190,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('signed_in');
   }, []);
 
+  const startSession = useCallback((session: Session) => void load(session, 'startSession'), [load]);
+
   const logout = useCallback(async () => {
     const auth = getSupabase().auth;
     // Global sign-out also revokes the refresh token server-side. If Supabase
     // can't be reached, still drop the local session so "Log out" always works.
     const { error } = await auth.signOut();
     if (error) await auth.signOut({ scope: 'local' });
-    markSignedOut();
+    markSignedOut('logout');
   }, [markSignedOut]);
 
   return (
     <AuthContext.Provider
-      value={{ status, me, reconnecting, loading: status === 'loading', refresh, retry, logout }}
+      value={{
+        status,
+        me,
+        reconnecting,
+        loading: status === 'loading',
+        refresh,
+        retry,
+        startSession,
+        logout,
+        signedOutBy,
+      }}
     >
       {children}
     </AuthContext.Provider>

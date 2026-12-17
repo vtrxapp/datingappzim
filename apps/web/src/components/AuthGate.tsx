@@ -17,16 +17,17 @@ export function AuthGate({
   children: React.ReactNode;
   requireOnboarding?: boolean;
 }) {
-  const { status, me } = useAuth();
+  const { status, me, signedOutBy } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
     if (status === 'signed_out') {
-      router.replace('/signup');
+      // After "Log out", the welcome page; otherwise straight to sign-in.
+      router.replace(signedOutBy === 'logout' ? '/' : '/signup');
     } else if (status === 'signed_in' && me && requireOnboarding && !me.onboardingComplete) {
       router.replace('/onboarding');
     }
-  }, [status, me, requireOnboarding, router]);
+  }, [status, me, signedOutBy, requireOnboarding, router]);
 
   if (status !== 'signed_in' || !me || (requireOnboarding && !me.onboardingComplete)) {
     return <AuthStatusScreen />;
