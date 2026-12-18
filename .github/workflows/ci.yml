@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run db:generate
+
+      - name: Build packages/shared
+        run: npm run build:shared
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm run test:api
+
+      - name: Build apps/api
+        run: npm run build:api
+
+      - name: Build apps/web
+        run: npm run build:web
+
+  e2e:
+    # Full sign-in journeys in a real browser against the real API and a real
+    # Postgres. Supabase Auth is simulated by e2e/fake-supabase-auth.mjs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tariro
+          POSTGRES_PASSWORD: tariro
+          POSTGRES_DB: tariro
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tariro -d tariro"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://tariro:tariro@localhost:5432/tariro?schema=public
+      # The CI database is a throwaway service container, so the e2e suite may wipe it.
+      E2E_DATABASE_URL: postgresql://tariro:tariro@localhost:5432/tariro?schema=public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run db:generate
+
+      - name: Apply migrations
+        # A brand-new database trips the known remove_paynow_provider issue (see
+        # README, "Known issue on a brand-new database"); apply its documented fix.
+        run: |
+          S=apps/api/prisma/schema.prisma
+          npx prisma migrate deploy --schema $S || {
+            npx prisma migrate resolve --applied 20261210000000_remove_paynow_provider --schema $S
+            npx prisma migrate deploy --schema $S
+          }
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end auth journeys
+        run: npm run test:e2e

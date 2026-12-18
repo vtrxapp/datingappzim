@@ -40,5 +40,6 @@ export function toProfileSummaryDto(
     photos: profile.photos.sort((a, b) => a.position - b.position).map((p) => p.url),
     verificationStatus: profile.verificationStatus,
     aboutAnswers,
+    relationship: null,
   };
 }

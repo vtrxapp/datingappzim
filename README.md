@@ -61,7 +61,7 @@ packages/
             matching-score weights and API DTOs shared by both apps
 docs/
   future-features.md
-docker-compose.yml   Postgres 16 + Redis 7 for local dev
+docker-compose.yml   Postgres 16 for local dev
 ```
 
 A single repo with npm workspaces was chosen over separate frontend/backend
@@ -80,43 +80,65 @@ release cadences.
 - **Frontend:** Next.js 14 (App Router) PWA, Tailwind CSS, no heavy UI
   library. Kept deliberately light for low-bandwidth constraints
 - **Backend:** NestJS 10, Prisma ORM
-- **Database:** PostgreSQL 16 (primary data), Redis 7 (OTP codes, refresh
-  token registry, mock-payment polling state)
+- **Database:** PostgreSQL 16 (Supabase in production), accessed only by
+  the API through Prisma
 - **Media storage:** Cloudflare R2 (S3-compatible) in production; a
   filesystem-backed mock in local dev. See `apps/api/src/storage`
 - **Payments:** No real provider wired in yet, behind a `PaymentProvider`
   interface with a mock implementation for local dev. See
   `apps/api/src/subscriptions/payments`
-- **Auth:** Phone number + OTP only. JWT access (15 min) + refresh (30 day,
-  rotated, Redis-revocable) tokens in httpOnly cookies
+- **Auth:** Supabase Auth, phone number + SMS OTP only. Supabase owns code
+  delivery, sessions, token refresh and sign-out; the API verifies the
+  Supabase access token on each request and maps it to its own `User` row
 
 ## Getting started locally
 
-Prerequisites: Node 20+, npm and either Docker or a local Postgres 16 +
-Redis 7.
+Prerequisites: Node 20+, npm, either Docker or a local Postgres 16, and a
+Supabase project with the **Phone** auth provider enabled (Authentication ->
+Sign In / Providers -> Phone). For local testing, add a test number and fixed
+code under that provider's **Test phone numbers and OTPs**, so no real SMS
+is sent.
 
 ```bash
 npm install
 
-# Postgres + Redis, pick one:
+# Postgres, pick one:
 docker compose up -d
-# ...or point DATABASE_URL / REDIS_URL at services you already have running.
+# ...or point DATABASE_URL at a Postgres you already have running.
 
-cp .env.example apps/api/.env
+cp .env.example apps/api/.env       # then fill in SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY
+cp apps/web/.env.example apps/web/.env.local   # same two values, NEXT_PUBLIC_ prefixed
 npm run db:migrate --workspace apps/api   # prisma migrate dev
+```
 
+> **Known issue on a brand-new database:** the `remove_paynow_provider`
+> migration fails with a Postgres "cannot drop type ... because other
+> objects depend on it" error (it's missing an `ALTER TABLE "Subscription"`
+> that a later migration adds). If `db:migrate` stops there, mark it applied
+> and re-run instead of debugging it -- this mirrors how production's
+> migration history already has it recorded:
+> ```bash
+> npx prisma migrate resolve --applied 20261210000000_remove_paynow_provider --schema apps/api/prisma/schema.prisma
+> npm run db:migrate --workspace apps/api
+> ```
+> We haven't rewritten the original migration file itself because production
+> already has it checksummed as "applied"; editing it would make Prisma
+> refuse to deploy there until that checksum is repaired too.
+
+```bash
 npm run dev:api    # http://localhost:4000/api
+
 npm run dev:web    # http://localhost:3000
 ```
 
-With `SMS_PROVIDER=mock` and `PAYMENT_PROVIDER=mock` (the defaults), OTP
-codes are printed to the API's console log instead of being texted and a
-Premium upgrade "pays" itself a few seconds after you initiate it. So the
-whole product can be exercised with zero external accounts.
+Sign in with one of your Supabase test phone numbers and its fixed code.
+With `SMS_PROVIDER=mock` and `PAYMENT_PROVIDER=mock` (the defaults), safety
+alerts are printed to the API's console log instead of being texted and a
+Premium upgrade "pays" itself a few seconds after you initiate it.
 
 Admin access for local testing: set `ADMIN_BOOTSTRAP_PHONE` in
 `apps/api/.env` to the phone number you'll sign up with; that account is
-granted the `ADMIN` role on first verify, unlocking `/admin` in the frontend
+granted the `ADMIN` role on first sign-in, unlocking `/admin` in the frontend
 (reports queue + verification queue).
 
 Any profile created before photo upload existed (or just created directly
@@ -126,12 +148,19 @@ See that file's header comment for what it actually generates.
 
 ## Architecture notes and decisions
 
-**Auth.** OTP codes are HMAC-hashed and stored in Redis with a TTL (not
-Postgres, they're inherently ephemeral), with attempt limits and a resend
-cooldown. Sessions are JWT access/refresh pairs in httpOnly, sameSite=lax
-cookies (not localStorage, to keep tokens out of reach of any XSS); refresh
-tokens are tracked in Redis by JTI so logout/rotation can actually revoke
-them, not just let them expire.
+**Auth.** Supabase Auth is the single identity provider. The web app calls
+`signInWithOtp` / `verifyOtp` directly; Supabase sends the SMS, enforces
+attempt and resend limits, stores the session in the browser and refreshes
+it in the background (and across tabs). Every API request carries the
+Supabase access token as `Authorization: Bearer ...`; `JwtAuthGuard`
+verifies it (`auth.getClaims`, cached until the token's own expiry) and
+resolves it to our `User` via `User.authUserId`, linking pre-existing
+accounts by phone on first sign-in. Right after verifying a code the app
+calls `POST /api/auth/session`, the only route that may reactivate a closed
+account. The web app never treats "API unreachable" as "signed out": only a
+missing Supabase session or a 401 after a forced token refresh does. All app
+tables have RLS enabled with no policies, so the publishable key in the
+browser can't read or write them; only the API (direct Postgres) can.
 
 **Data model.** All primary keys are UUIDs. `users.deletedAt` implements
 soft-delete: account deactivation (self-service or via an admin "actioned"

@@ -19,6 +19,17 @@ export interface ProfileSummaryDto {
   photos: string[];
   verificationStatus: VerificationStatus;
   aboutAnswers: { key: string; label: string; value: string }[];
+  /** Only set by GET /profiles/:userId (never on your own profile): the viewer's
+   * relationship to this person, so the UI can show Pass/Interested before a match
+   * is decided and Report/Block once it is. Null if there's no Match between them
+   * at all (e.g. a stale or direct link, not someone matching introduced). */
+  relationship: ProfileRelationshipDto | null;
+}
+
+export interface ProfileRelationshipDto {
+  matchId: string;
+  myStatus: MatchUserStatus;
+  isMutual: boolean;
 }
 
 export interface MatchCandidateDto {
@@ -95,17 +106,17 @@ export interface SubscriptionStateDto {
   dailyIntroductionsRemaining: number;
 }
 
-export interface AuthTokensIssuedDto {
-  userId: string;
-  isNewUser: boolean;
-  onboardingComplete: boolean;
-}
 
 export interface MeDto {
   userId: string;
   phone: string;
   role: 'USER' | 'ADMIN';
   onboardingComplete: boolean;
+}
+
+/** Returned by POST /auth/session, the handshake right after a Supabase phone sign-in. */
+export interface SessionStartedDto extends MeDto {
+  isNewUser: boolean;
 }
 
 /** Whether a user has enough of a profile (photo + hobbies) to act on matches. */

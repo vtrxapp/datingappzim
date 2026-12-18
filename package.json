@@ -15,12 +15,17 @@
     "build:api": "npm run build --workspace apps/api",
     "build:web": "npm run build --workspace apps/web",
     "typecheck": "npm run typecheck --workspace apps/api && npm run typecheck --workspace apps/web",
+    "lint": "npm run lint --workspace apps/api && npm run lint --workspace apps/web",
     "test:api": "npm run test --workspace apps/api",
     "db:migrate": "npm run db:migrate --workspace apps/api",
     "db:generate": "npm run db:generate --workspace apps/api",
-    "db:seed": "npm run db:seed --workspace apps/api"
+    "db:seed": "npm run db:seed --workspace apps/api",
+    "test:e2e": "npm run build:shared && npm run build:api && NEXT_PUBLIC_SUPABASE_URL=http://localhost:54329 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_test API_PROXY_ORIGIN=http://localhost:4100 npm run build:web && node e2e/auth.e2e.mjs"
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
   }
 }

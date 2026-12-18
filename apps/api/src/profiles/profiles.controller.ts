@@ -11,6 +11,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/types/authenticated-request';
@@ -37,26 +38,30 @@ export class ProfilesController {
   }
 
   @Get(':userId')
-  getProfile(@Param('userId') userId: string) {
-    return this.profilesService.getProfileSummaryForViewer(userId);
+  getProfile(@CurrentUser() viewer: RequestUser, @Param('userId') userId: string) {
+    return this.profilesService.getProfileSummaryForViewer(viewer.id, userId);
   }
 
   @Post('me/bio')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   updateBio(@CurrentUser() user: RequestUser, @Body() dto: UpdateBioDto) {
     return this.profilesService.updateBio(user.id, dto.bio);
   }
 
   @Post('me/display-name')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   updateDisplayName(@CurrentUser() user: RequestUser, @Body() dto: UpdateDisplayNameDto) {
     return this.profilesService.updateDisplayName(user.id, dto.displayName);
   }
 
   @Post('me/city')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   updateCity(@CurrentUser() user: RequestUser, @Body() dto: UpdateCityDto) {
     return this.profilesService.updateCity(user.id, dto.city);
   }
 
   @Post('me/photos')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('photo', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
   addPhoto(@CurrentUser() user: RequestUser, @UploadedFile() file?: Express.Multer.File) {
     if (!file) {
@@ -66,11 +71,13 @@ export class ProfilesController {
   }
 
   @Delete('me/photos/:photoId')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   removePhoto(@CurrentUser() user: RequestUser, @Param('photoId') photoId: string) {
     return this.profilesService.removePhoto(user.id, photoId);
   }
 
   @Post('me/verification')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('document', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
   submitVerification(@CurrentUser() user: RequestUser, @UploadedFile() file?: Express.Multer.File) {
     if (!file) {

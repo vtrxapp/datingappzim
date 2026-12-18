@@ -1,5 +1,5 @@
 import { City, VerificationStatus } from 'shared';
-import { canonicalPair, scoreCandidate } from './matching-scoring.util';
+import { scoreCandidate } from './matching-scoring.util';
 
 describe('scoreCandidate', () => {
   const base = {
@@ -57,11 +57,5 @@ describe('scoreCandidate', () => {
     const unverified = scoreCandidate(base);
     const verified = scoreCandidate({ ...base, candidateVerificationStatus: VerificationStatus.VERIFIED });
     expect(verified).toBeGreaterThan(unverified);
-  });
-});
-
-describe('canonicalPair', () => {
-  it('returns the same order regardless of input order', () => {
-    expect(canonicalPair('a', 'b')).toEqual(canonicalPair('b', 'a'));
   });
 });

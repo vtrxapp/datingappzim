@@ -1,7 +1,6 @@
 'use client';
 
 import { ReactNode, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import { City, CORE_VALUE_OPTIONS, QUESTIONNAIRE, SubscriptionStateDto } from 'shared';
@@ -95,7 +94,6 @@ function SettingsGroupLabel({ children }: { children: ReactNode }) {
 
 function SettingsContent() {
   const { me, logout } = useAuth();
-  const router = useRouter();
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
@@ -252,8 +250,7 @@ function SettingsContent() {
   async function deactivate() {
     if (!confirm('Deactivate your account? Your profile will be hidden. You can come back any time with the same phone number.')) return;
     await api.post('/users/me/deactivate');
-    await logout();
-    router.replace('/');
+    await logout(); // AuthGate then returns to the welcome page
   }
 
   if (!profile) {
@@ -586,7 +583,7 @@ function SettingsContent() {
 
       <section className="space-y-2 pt-2">
         <button
-          onClick={() => logout().then(() => router.replace('/'))}
+          onClick={() => void logout()}
           className="w-full rounded-lg border border-gray-300 py-2 text-sm text-gray-600"
         >
           Log out

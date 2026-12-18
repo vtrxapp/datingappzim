@@ -5,10 +5,6 @@ import { MESSAGING_PROVIDER, MessagingProvider } from './messaging-provider.inte
 export class NotificationsService {
   constructor(@Inject(MESSAGING_PROVIDER) private readonly provider: MessagingProvider) {}
 
-  sendOtpCode(phone: string, code: string): Promise<void> {
-    return this.provider.send(phone, `Your verification code is ${code}. It expires in 5 minutes.`);
-  }
-
   sendSafetyAlert(contactPhone: string, userDisplayName: string, meetingTime: Date): Promise<void> {
     const when = meetingTime.toLocaleString('en-ZW', { dateStyle: 'medium', timeStyle: 'short' });
     return this.provider.send(

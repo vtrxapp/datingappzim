@@ -15,7 +15,7 @@ export class LocalStorageProvider implements StorageProvider {
     const filePath = join(LOCAL_STORAGE_ROOT, key);
     await mkdir(dirname(filePath), { recursive: true });
     await writeFile(filePath, buffer);
-    const apiPort = process.env.API_PORT ?? '4000';
+    const apiPort = process.env.PORT || process.env.API_PORT || '4000';
     return { key, url: `http://localhost:${apiPort}/api/media?key=${encodeURIComponent(key)}` };
   }
 
