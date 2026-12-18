@@ -1,11 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
-import cookieParser from 'cookie-parser';
-import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
-
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { cors: false });
@@ -19,28 +15,11 @@ async function bootstrap() {
     origin.trim(),
   );
 
-  app.use(cookieParser());
-  app.enableCors({
-    origin: allowedOrigins,
-    credentials: true,
-  });
-
-  // The auth cookie is SameSite=None in production (see cookies.ts), so browsers attach
-  // it to cross-site requests regardless of CORS -- CORS only stops the attacker's script
-  // from reading the response, not the request from running. Reject state-changing
-  // requests whose Origin doesn't match our own frontend(s) to close that CSRF gap.
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    if (SAFE_METHODS.has(req.method)) {
-      next();
-      return;
-    }
-    const origin = req.headers.origin;
-    if (origin && !allowedOrigins.includes(origin)) {
-      res.status(403).json({ message: 'Origin not allowed' });
-      return;
-    }
-    next();
-  });
+  // The web app reaches this API same-origin through its /api/* rewrite, so CORS
+  // only matters for direct calls (local tools, previews). Auth is a bearer token
+  // the browser never attaches automatically, so there is no ambient credential
+  // for a cross-site request to ride on (no cookies, hence no CSRF surface).
+  app.enableCors({ origin: allowedOrigins });
 
   app.useGlobalPipes(
     new ValidationPipe({

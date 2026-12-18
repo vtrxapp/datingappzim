@@ -106,17 +106,17 @@ export interface SubscriptionStateDto {
   dailyIntroductionsRemaining: number;
 }
 
-export interface AuthTokensIssuedDto {
-  userId: string;
-  isNewUser: boolean;
-  onboardingComplete: boolean;
-}
 
 export interface MeDto {
   userId: string;
   phone: string;
   role: 'USER' | 'ADMIN';
   onboardingComplete: boolean;
+}
+
+/** Returned by POST /auth/session, the handshake right after a Supabase phone sign-in. */
+export interface SessionStartedDto extends MeDto {
+  isNewUser: boolean;
 }
 
 /** Whether a user has enough of a profile (photo + hobbies) to act on matches. */

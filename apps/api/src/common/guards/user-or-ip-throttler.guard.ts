@@ -1,6 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
 import {
   InjectThrottlerOptions,
@@ -9,14 +7,20 @@ import {
   ThrottlerModuleOptions,
   ThrottlerStorage,
 } from '@nestjs/throttler';
-import { AccessTokenPayload } from '../../auth/types';
+import { SupabaseAuthService } from '../../auth/supabase-auth.service';
+import { extractBearerToken } from '../bearer-token.util';
 
 /**
  * Tracks throttling by signed-in user instead of IP wherever a valid access
  * token is present, so users sharing an IP (carrier NAT, office/campus Wi-Fi -
  * common on Zimbabwean mobile networks) don't consume each other's allowance.
  * Falls back to the stock IP-based tracker for unauthenticated requests or an
- * invalid/expired token.
+ * invalid/expired token. Only tokens this instance has already verified count
+ * (a client can't dodge its limit by inventing a new user id per request), and
+ * no verification work is done here: an unknown token is limited by IP first,
+ * so a flood of made-up tokens can't make the API call Supabase before it is
+ * throttled. JwtAuthGuard verifies the token afterwards, so from the next
+ * request on the same token is tracked by user.
  */
 @Injectable()
 export class UserOrIpThrottlerGuard extends ThrottlerGuard {
@@ -24,35 +28,17 @@ export class UserOrIpThrottlerGuard extends ThrottlerGuard {
     @InjectThrottlerOptions() options: ThrottlerModuleOptions,
     @InjectThrottlerStorage() storageService: ThrottlerStorage,
     reflector: Reflector,
-    private readonly jwtService: JwtService,
-    private readonly configService: ConfigService,
+    private readonly supabaseAuth: SupabaseAuthService,
   ) {
     super(options, storageService, reflector);
   }
 
   protected async getTracker(req: Record<string, any>): Promise<string> {
-    const token = this.extractToken(req);
-    if (token) {
-      try {
-        const payload = this.jwtService.verify<AccessTokenPayload>(token, {
-          secret: this.configService.get('jwt.accessSecret'),
-        });
-        return `user:${payload.sub}`;
-      } catch {
-        // Invalid/expired token: fall through to IP-based tracking below.
-      }
+    const token = extractBearerToken(req.headers?.authorization);
+    const identity = token ? this.supabaseAuth.peekVerified(token) : null;
+    if (identity) {
+      return `user:${identity.authUserId}`;
     }
     return super.getTracker(req);
-  }
-
-  private extractToken(req: Record<string, any>): string | null {
-    if (req.cookies?.access_token) {
-      return req.cookies.access_token;
-    }
-    const header = req.headers?.authorization;
-    if (typeof header === 'string' && header.startsWith('Bearer ')) {
-      return header.slice('Bearer '.length);
-    }
-    return null;
   }
 }

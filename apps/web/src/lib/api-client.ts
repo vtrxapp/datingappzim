@@ -1,84 +1,145 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
+import { getSupabase } from './supabase';
+
 export class ApiError extends Error {
   constructor(
     message: string,
+    /** HTTP status, or 0 when the server could not be reached at all. */
     public status: number,
   ) {
     super(message);
   }
+
+  /** True when the request never got a real answer (offline, timeout, API asleep or restarting). */
+  get isUnavailable(): boolean {
+    return this.status === 0 || this.status === 502 || this.status === 503 || this.status === 504;
+  }
 }
 
-let refreshPromise: Promise<'refreshed' | 'unauthenticated' | 'unavailable'> | null = null;
+const UNREACHABLE_MESSAGE = 'Could not reach Tariro. Check your connection and try again.';
+/** Render's free tier can take ~a minute to wake; one request waits this long before giving up. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
+type UnauthorizedHandler = () => void;
+let onUnauthorized: UnauthorizedHandler | null = null;
+
+/** AuthProvider registers here to re-check the session when the API rejects a request with 401. */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  onUnauthorized = handler;
+}
 
 /**
- * Coalesces concurrent 401s into a single refresh call instead of one per request.
- * Distinguishes a definitive "refresh token is invalid/expired" (401 from the API --
- * the user is genuinely logged out) from a transient failure (network error, 5xx):
- * the latter must not be treated as a logout, or a brief API blip would bounce a
- * still-valid session back to the phone entry screen exactly like the bug this fixes.
+ * The current access token. getSession() reads local storage and only goes to
+ * the network when the token has expired and must be refreshed; a refresh that
+ * fails because Supabase is unreachable, overloaded (5xx) or rate limiting (429)
+ * surfaces as "unavailable", never as a sign-out. Only a definite rejection of
+ * the session (e.g. a revoked refresh token) returns null.
  */
-function refreshAccessToken(): Promise<'refreshed' | 'unauthenticated' | 'unavailable'> {
-  if (!refreshPromise) {
-    refreshPromise = fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-    })
-      .then((res) => {
-        if (res.ok) return 'refreshed' as const;
-        if (res.status === 401) return 'unauthenticated' as const;
-        return 'unavailable' as const;
-      })
-      .catch(() => 'unavailable' as const)
-      .finally(() => {
-        refreshPromise = null;
-      });
-  }
-  return refreshPromise;
+export function isTransientAuthError(error: unknown): boolean {
+  if (isAuthRetryableFetchError(error)) return true;
+  const status = (error as { status?: number } | null)?.status;
+  return typeof status === 'number' && (status >= 500 || status === 429);
 }
 
-async function request<T>(path: string, init?: RequestInit, isRetry = false): Promise<T> {
-  // Always same-origin: next.config.js rewrites /api/* to the real API, so the
-  // browser never makes a cross-site request (see the rewrite's own comment).
-  const res = await fetch(`/api${path}`, {
-    ...init,
-    credentials: 'include',
-    headers: {
-      ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
-      ...init?.headers,
-    },
-  });
+async function getAccessToken(forceRefresh = false): Promise<string | null> {
+  const auth = getSupabase().auth;
+  const { data, error } = forceRefresh ? await auth.refreshSession() : await auth.getSession();
+  if (error) {
+    if (isTransientAuthError(error)) {
+      throw new ApiError(UNREACHABLE_MESSAGE, 0);
+    }
+    return null;
+  }
+  return data.session?.access_token ?? null;
+}
 
-  // The access-token cookie is short-lived (15 min by default). Without this, every
-  // request made after it expires 401s and bounces the user back to the phone entry
-  // screen even though their 30-day refresh token is still good. Refresh once and
-  // retry instead of surfacing the 401.
-  if (res.status === 401 && !isRetry && path !== '/auth/refresh') {
-    const outcome = await refreshAccessToken();
-    if (outcome === 'refreshed') {
-      return request<T>(path, init, true);
+interface ApiResponse {
+  status: number;
+  ok: boolean;
+  /** Parsed JSON body; undefined when empty, null when it wasn't JSON. */
+  body: unknown;
+}
+
+/**
+ * One request, including reading its body: the timeout covers the whole
+ * exchange, so a response whose body stalls still ends in "unreachable"
+ * instead of hanging the screen that waits for it.
+ */
+async function send(path: string, init: RequestInit | undefined, token: string | null): Promise<ApiResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    // Always same-origin: next.config.js rewrites /api/* to the real API.
+    const res = await fetch(`/api${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
+    });
+    const text = res.status === 204 ? '' : await res.text();
+    let body: unknown;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
     }
-    if (outcome === 'unavailable') {
-      // The refresh endpoint itself is unreachable or erroring -- not proof the
-      // session is invalid. Surface a distinct, retryable error instead of the
-      // original 401, so callers don't treat a network blip as a logout.
-      throw new ApiError('Could not reach the server. Check your connection and try again.', 0);
+    return { status: res.status, ok: res.ok, body };
+  } catch {
+    // Network failure or our own timeout: the server gave no (complete) answer.
+    throw new ApiError(UNREACHABLE_MESSAGE, 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface RequestOptions {
+  /** Don't call the global 401 handler; for AuthProvider's own requests, which handle 401 themselves. */
+  skipUnauthorizedHandler?: boolean;
+}
+
+async function request<T>(path: string, init?: RequestInit, options?: RequestOptions): Promise<T> {
+  let token = await getAccessToken();
+  let res = await send(path, init, token);
+
+  // A 401 with a token can mean it expired between getSession() and the API
+  // checking it. Force one refresh and retry once before believing it.
+  if (res.status === 401 && token) {
+    token = await getAccessToken(true);
+    if (token) {
+      res = await send(path, init, token);
     }
+  }
+
+  if (res.status === 401 && !options?.skipUnauthorizedHandler) {
+    onUnauthorized?.();
   }
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ message: res.statusText }));
-    throw new ApiError(body.message ?? 'Something went wrong', res.status);
+    const body = res.body as { message?: string | string[] } | null | undefined;
+    const message =
+      res.status === 502 || res.status === 503 || res.status === 504
+        ? 'Tariro is waking up. Please try again in a moment.'
+        : (body?.message ?? 'Something went wrong');
+    throw new ApiError(Array.isArray(message) ? message.join(', ') : message, res.status);
   }
 
-  if (res.status === 204) {
-    return undefined as T;
+  if (res.body === null) {
+    // A success status with a body that isn't JSON (e.g. a proxy's HTML page):
+    // not a real answer from the API.
+    throw new ApiError(UNREACHABLE_MESSAGE, 0);
   }
-  return res.json() as Promise<T>;
+  return res.body as T;
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
-  post: <T>(path: string, data?: unknown) =>
-    request<T>(path, { method: 'POST', body: data !== undefined ? JSON.stringify(data) : undefined }),
+  get: <T>(path: string, options?: RequestOptions) => request<T>(path, undefined, options),
+  post: <T>(path: string, data?: unknown, options?: RequestOptions) =>
+    request<T>(path, { method: 'POST', body: data !== undefined ? JSON.stringify(data) : undefined }, options),
   postForm: <T>(path: string, formData: FormData) => request<T>(path, { method: 'POST', body: formData }),
   delete: <T>(path: string, data?: unknown) =>
     request<T>(path, { method: 'DELETE', body: data !== undefined ? JSON.stringify(data) : undefined }),

@@ -1,18 +1,9 @@
 export interface AppConfig {
   nodeEnv: string;
   corsOrigin: string;
-  jwt: {
-    accessSecret: string;
-    refreshSecret: string;
-    accessTtlSeconds: number;
-    refreshTtlSeconds: number;
-  };
-  otp: {
-    length: number;
-    ttlSeconds: number;
-    maxAttempts: number;
-    resendCooldownSeconds: number;
-    hashSecret: string;
+  supabase: {
+    url: string;
+    publishableKey: string;
   };
   sms: {
     provider: 'mock' | 'africastalking';
@@ -47,19 +38,11 @@ export interface AppConfig {
 export default (): AppConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
-  jwt: {
-    accessSecret: process.env.JWT_ACCESS_SECRET ?? 'dev-access-secret-change-me',
-    refreshSecret: process.env.JWT_REFRESH_SECRET ?? 'dev-refresh-secret-change-me',
-    accessTtlSeconds: Number(process.env.JWT_ACCESS_TTL_SECONDS ?? 900),
-    refreshTtlSeconds: Number(process.env.JWT_REFRESH_TTL_SECONDS ?? 2592000),
-  },
-  otp: {
-    length: Number(process.env.OTP_LENGTH ?? 6),
-    ttlSeconds: Number(process.env.OTP_TTL_SECONDS ?? 300),
-    maxAttempts: Number(process.env.OTP_MAX_ATTEMPTS ?? 5),
-    resendCooldownSeconds: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS ?? 60),
-    hashSecret:
-      process.env.OTP_HASH_SECRET ?? process.env.JWT_ACCESS_SECRET ?? 'dev-otp-secret-change-me',
+  // Supabase Auth is the identity provider; the API only needs the project URL
+  // and its publishable (public) key to verify session tokens.
+  supabase: {
+    url: process.env.SUPABASE_URL ?? '',
+    publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY ?? '',
   },
   sms: {
     provider: (process.env.SMS_PROVIDER as 'mock' | 'africastalking') ?? 'mock',
